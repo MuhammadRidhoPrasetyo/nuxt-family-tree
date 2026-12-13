@@ -4,6 +4,8 @@ definePageMeta({
   middleware: 'admin'
 })
 
+useSeoMeta({ title: 'Kelola Permissions' })
+
 type Permission = {
   id: string
   name: string

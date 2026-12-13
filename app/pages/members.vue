@@ -4,6 +4,8 @@ definePageMeta({
   middleware: 'auth'
 })
 
+useSeoMeta({ title: 'Anggota Keluarga' })
+
 // Mock members data since backend members API is not yet built
 const members = ref([
   { id: '1', fullName: 'Budi Santoso', nickname: 'Budi', gender: 'MALE', birthPlace: 'Jakarta', birthDate: '1980-05-12', isAlive: true, occupation: 'Software Engineer', relation: 'Kepala Keluarga' },

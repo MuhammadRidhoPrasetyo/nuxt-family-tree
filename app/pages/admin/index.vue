@@ -4,6 +4,8 @@ definePageMeta({
   middleware: 'admin'
 })
 
+useSeoMeta({ title: 'Dashboard Admin' })
+
 const { data, pending } = await useFetch<{
   stats: {
     usersCount: number

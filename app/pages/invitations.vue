@@ -4,6 +4,8 @@ definePageMeta({
   middleware: 'auth'
 })
 
+useSeoMeta({ title: 'Undangan Masuk' })
+
 type Invitation = {
   id: string
   email: string

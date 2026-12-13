@@ -57,6 +57,13 @@ if (error.value) {
   })
 }
 
+useSeoMeta({
+  title: () => {
+    const familyName = data.value?.family.name
+    return familyName ? `Pengaturan ${familyName}` : 'Pengaturan Family Tree'
+  }
+})
+
 // Fetch Privacy Settings
 const { data: privacyData, refresh: refreshPrivacy } = await useFetch<{
   privacySettings: {
@@ -192,7 +199,7 @@ const updateFamilyName = async () => {
       credentials: 'include'
     })
 
-    data.value.family = res.family
+    data.value = res
     isEditNameModalOpen.value = false
     toast.add({ title: 'Nama family tree diperbarui', color: 'success' })
   } catch (err: any) {

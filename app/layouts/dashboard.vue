@@ -9,7 +9,7 @@ const canManageSiteDonationSettings = computed(() => {
   return currentUser.value?.role === 'ADMIN'
 })
 
-const links = computed<NavigationMenuItem[][]>(() => {
+const links = computed<NavigationMenuItem[]>(() => {
   const mainLinks: NavigationMenuItem[] = [
     {
       label: 'Dashboard',
@@ -38,8 +38,6 @@ const links = computed<NavigationMenuItem[][]>(() => {
     }
   ]
 
-  const footerLinks: NavigationMenuItem[] = []
-
   if (canManageSiteDonationSettings.value) {
     mainLinks.push({
       label: 'Site Donation Settings',
@@ -48,14 +46,7 @@ const links = computed<NavigationMenuItem[][]>(() => {
     })
   }
 
-  footerLinks.push({
-    label: 'Help & Support',
-    icon: 'i-lucide-info',
-    to: 'https://github.com/nuxt-ui-templates/dashboard',
-    target: '_blank'
-  })
-
-  return [mainLinks, footerLinks]
+  return mainLinks
 })
 
 const pageTitle = computed(() => {
@@ -88,18 +79,10 @@ const pageTitle = computed(() => {
 
         <UNavigationMenu
           :collapsed="collapsed"
-          :items="links[0]"
+          :items="links"
           orientation="vertical"
           tooltip
           popover
-        />
-
-        <UNavigationMenu
-          :collapsed="collapsed"
-          :items="links[1]"
-          orientation="vertical"
-          tooltip
-          class="mt-auto"
         />
       </template>
 

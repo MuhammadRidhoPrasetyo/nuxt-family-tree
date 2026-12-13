@@ -4,6 +4,8 @@ definePageMeta({
   middleware: 'guest'
 })
 
+useSeoMeta({ title: 'Login' })
+
 const toast = useToast()
 const authClient = useAuthClient()
 const currentUser = useCurrentUser()
@@ -85,14 +87,5 @@ const loginWithGoogle = async () => {
     <UButton color="neutral" variant="outline" block icon="i-simple-icons-google" @click="loginWithGoogle">
       Login with Google
     </UButton>
-
-    <template #footer>
-      <p class="text-center text-sm text-muted">
-        Belum punya akun?
-        <ULink to="/register" class="font-medium text-primary">
-          Register
-        </ULink>
-      </p>
-    </template>
   </UCard>
 </template>

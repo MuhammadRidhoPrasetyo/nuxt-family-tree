@@ -1,10 +1,10 @@
 import { eq } from 'drizzle-orm'
-import { promises as fs } from 'fs'
 import path from 'path'
 import { z } from 'zod'
 import { donations, siteDonationSettings } from '../../database/schema'
 import { db } from '../../utils/db'
 import { ok, parseWithZod } from '../../utils/api'
+import { mediaFileExists } from '../../utils/mediaStorage'
 import { requireCurrentUser } from '../../utils/session'
 
 const createDonationSchema = z.object({
@@ -15,7 +15,7 @@ const createDonationSchema = z.object({
   amount: z.coerce.number().positive().max(9999999999),
   transferSenderName: z.string().trim().max(150).optional().nullable(),
   transferNote: z.string().trim().max(2000).optional().nullable(),
-  proofFileUrl: z.string().regex(/^\/api\/donations\/proofs\/donation-proof-[a-f0-9-]+\.(jpg|png|webp|pdf)$/)
+  proofFileUrl: z.string().regex(/^\/api\/donations\/proofs\/donation-proof-[a-f0-9-]+\.(jpg|png|gif|webp|pdf)$/)
 })
 
 export default defineEventHandler(async (event) => {
@@ -37,13 +37,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const proofFilename = path.basename(body.proofFileUrl)
-  const proofPath = path.resolve(process.cwd(), 'storage', 'private', 'donation-proofs', proofFilename)
-  const proofDir = path.resolve(process.cwd(), 'storage', 'private', 'donation-proofs')
-  const proofStat = proofPath.startsWith(`${proofDir}${path.sep}`)
-    ? await fs.stat(proofPath).catch(() => null)
-    : null
-
-  if (!proofStat?.isFile()) {
+  if (!await mediaFileExists(event, 'donation-proofs', proofFilename)) {
     throw createError({
       statusCode: 400,
       statusMessage: 'Bad Request',

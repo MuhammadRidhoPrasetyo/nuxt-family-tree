@@ -1,8 +1,7 @@
-import { promises as fs } from 'fs'
-import path from 'path'
 import { requireCurrentUser } from '../../utils/session'
 import { ok } from '../../utils/api'
-import { validateUploadedFile } from '../../utils/upload'
+import { writeMediaFile } from '../../utils/mediaStorage'
+import { prepareUploadedFile } from '../../utils/upload'
 
 export default defineEventHandler(async (event) => {
   await requireCurrentUser(event)
@@ -25,18 +24,14 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const validatedFile = validateUploadedFile(file, {
+  const proof = await prepareUploadedFile(event, file, {
     allowedKinds: ['image', 'pdf'],
-    maxSize: 5 * 1024 * 1024
+    maxSize: 5 * 1024 * 1024,
+    image: { maxDimension: 2048, quality: 90 }
   })
 
-  const uploadDir = path.join(process.cwd(), 'storage', 'private', 'donation-proofs')
-  await fs.mkdir(uploadDir, { recursive: true })
-
-  const newFilename = `donation-proof-${crypto.randomUUID()}${validatedFile.extension}`
-  const filePath = path.join(uploadDir, newFilename)
-
-  await fs.writeFile(filePath, file.data)
+  const newFilename = `donation-proof-${crypto.randomUUID()}${proof.extension}`
+  await writeMediaFile(event, 'donation-proofs', newFilename, proof)
 
   return ok({
     url: `/api/donations/proofs/${newFilename}`

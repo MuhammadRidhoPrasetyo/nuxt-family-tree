@@ -2,6 +2,7 @@
 .output
 .data
 .bun
+.wrangler
 tmp
 node_modules
 dist

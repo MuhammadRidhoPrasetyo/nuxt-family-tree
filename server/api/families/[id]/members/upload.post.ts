@@ -1,8 +1,7 @@
 import { requireCurrentUser } from '../../../../utils/session'
 import { ok, parseUuidParam, requireFamilyRole } from '../../../../utils/api'
-import { validateUploadedFile } from '../../../../utils/upload'
-import { promises as fs } from 'fs'
-import path from 'path'
+import { writeMediaFile } from '../../../../utils/mediaStorage'
+import { prepareUploadedFile } from '../../../../utils/upload'
 
 export default defineEventHandler(async (event) => {
   const user = await requireCurrentUser(event)
@@ -27,18 +26,14 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const validatedFile = validateUploadedFile(file, {
+  const image = await prepareUploadedFile(event, file, {
     allowedKinds: ['image'],
-    maxSize: 5 * 1024 * 1024
+    maxSize: 5 * 1024 * 1024,
+    image: { maxDimension: 1024, quality: 80 }
   })
 
-  const uploadDir = path.join(process.cwd(), 'app', 'public', 'uploads')
-  await fs.mkdir(uploadDir, { recursive: true })
-
-  const newFilename = `${crypto.randomUUID()}${validatedFile.extension}`
-  const filePath = path.join(uploadDir, newFilename)
-
-  await fs.writeFile(filePath, file.data)
+  const newFilename = `${crypto.randomUUID()}${image.extension}`
+  await writeMediaFile(event, 'uploads', newFilename, image)
 
   return ok({
     url: `/uploads/${newFilename}`

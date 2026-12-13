@@ -4,6 +4,8 @@ definePageMeta({
   middleware: 'admin'
 })
 
+useSeoMeta({ title: 'Site Donation Settings' })
+
 type SiteDonationSetting = {
   id: string
   type: 'BANK_TRANSFER' | 'QRIS'
@@ -38,7 +40,7 @@ const defaultForm = () => ({
   isActive: true
 })
 
-const form = reactive(defaultForm())
+const form = ref(defaultForm())
 const editingId = ref<string | null>(null)
 const saving = ref(false)
 const deletingId = ref<string | null>(null)
@@ -57,7 +59,7 @@ const updateType = (value: unknown) => {
     ? value
     : ((value as { value?: string } | null)?.value ?? 'BANK_TRANSFER')
 
-  form.type = normalized === 'QRIS' ? 'QRIS' : 'BANK_TRANSFER'
+  form.value.type = normalized === 'QRIS' ? 'QRIS' : 'BANK_TRANSFER'
 }
 
 const { data, pending, refresh } = await useFetch<{ settings: SiteDonationSetting[] }>('/api/admin/site-donation-settings', {
@@ -67,7 +69,7 @@ const { data, pending, refresh } = await useFetch<{ settings: SiteDonationSettin
 
 const resetForm = () => {
   editingId.value = null
-  Object.assign(form, defaultForm())
+  Object.assign(form.value, defaultForm())
 }
 
 const submitForm = async () => {
@@ -77,14 +79,14 @@ const submitForm = async () => {
     if (editingId.value) {
       await $fetch(`/api/admin/site-donation-settings/${editingId.value}`, {
         method: 'PATCH',
-        body: form,
+        body: form.value,
         credentials: 'include'
       })
       toast.add({ title: 'Site donation setting berhasil diperbarui' })
     } else {
       await $fetch('/api/admin/site-donation-settings', {
         method: 'POST',
-        body: form,
+        body: form.value,
         credentials: 'include'
       })
       toast.add({ title: 'Site donation setting berhasil ditambahkan' })
@@ -101,13 +103,13 @@ const submitForm = async () => {
 
 const startEdit = (setting: SiteDonationSetting) => {
   editingId.value = setting.id
-  form.type = setting.type
-  form.providerName = setting.providerName || ''
-  form.accountName = setting.accountName || ''
-  form.accountNumber = setting.accountNumber || ''
-  form.qrImageUrl = setting.qrImageUrl || ''
-  form.instructions = setting.instructions || ''
-  form.isActive = setting.isActive
+  form.value.type = setting.type
+  form.value.providerName = setting.providerName || ''
+  form.value.accountName = setting.accountName || ''
+  form.value.accountNumber = setting.accountNumber || ''
+  form.value.qrImageUrl = setting.qrImageUrl || ''
+  form.value.instructions = setting.instructions || ''
+  form.value.isActive = setting.isActive
 }
 
 const removeSetting = async (setting: SiteDonationSetting) => {

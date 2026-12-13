@@ -3,6 +3,8 @@ definePageMeta({
   middleware: 'guest'
 })
 
+useSeoMeta({ title: 'Silsilah Keluarga' })
+
 const avatarImages = [
   'https://lh3.googleusercontent.com/aida-public/AB6AXuB38Tl3ssonSC3uVwHnva4IT5sB6O_eWD5KpsgT-41eOE2qyxhij1Hgy3xmX-bQRJ3A46Xls-yImLap0YXky-chXbeFwxXatt7A1KhnGxXNMbaF57_4Hcm53B3Lc0q5CcPt6iP9yarPTD3khGjSM5v8ceMvJljWXfAoIRs4ypLrairiB9sKaXpb9p_cU31-yHj10a-lfpHAXHgcgmdaTXS8RXi2o6zLX9yHdm-phfsfgk3Rf21cIQgy8FGPxz2TR19hYkJgfRhx7sZt',
   'https://lh3.googleusercontent.com/aida-public/AB6AXuAf17iFsFP30cX-IRsNHFoG5ELcJEAvCK2vg8T8zmTpsKn-NwLucszGyRRFI7XoJOVeFHldIBXKM8IEqRK3qAlmu0lVEUkF20gtys5X5-nl85sCIaeqJnqFW6Eyvx9l43i5rZO99KWWMbuitU_S6YgbWJYAzYOlHDtRgKUR9Yd8WUjxjRXi5XL648qxan3rXw6xVb10YNzAT7xNZfPXiSDOb66Er-ux3sYt4pwuQPkCLzRW_vJG6uu85jRI69rH_ANjXtvbXMakM0_n',
@@ -34,18 +36,18 @@ const features = [
 ]
 
 const steps = [
-  ['Daftar Akun', 'Buat profil Anda dalam hitungan detik. Cukup gunakan email atau media sosial.'],
+  ['Masuk ke Akun', 'Gunakan akun yang dibuat oleh admin selama beta internal.'],
   ['Masukkan Anggota', 'Mulai dari diri Anda, lalu tambahkan orang tua, kakek-nenek, dan sanak saudara lainnya.'],
   ['Hubungkan Generasi', 'Tautkan hubungan, unggah foto lama, dan lihat pohon keluarga Anda tumbuh mekar.']
 ]
 </script>
 
 <template>
-  <div class="heirloom-page">
+  <div class="landing-page">
     <nav class="site-nav">
       <ULink to="/" class="brand-lockup">
         <img src="/logo/screen.png" alt="Keluarga Kita Logo" class="brand-logo">
-        <span class="brand-word">Heirloom</span>
+        <span class="brand-word">Family Tree</span>
       </ULink>
 
       <div class="nav-links">
@@ -54,7 +56,7 @@ const steps = [
         <a class="nav-link" href="#about">About Us</a>
       </div>
 
-      <ULink to="/register" class="nav-cta">Start Your Tree</ULink>
+      <ULink to="/register" class="nav-cta">Info Beta</ULink>
     </nav>
 
     <main class="page-main">
@@ -70,7 +72,7 @@ const steps = [
           </p>
 
           <div class="hero-actions">
-            <ULink to="/register" class="button button-primary">Mulai Buat Pohon Anda - Gratis</ULink>
+            <ULink to="/register" class="button button-primary">Info Beta Internal</ULink>
             <ULink to="/login" class="button button-outline">Lihat Contoh Pohon</ULink>
           </div>
 
@@ -158,7 +160,7 @@ const steps = [
             Setiap keluarga memiliki cerita. Jangan biarkan cerita Anda memudar oleh waktu.
             Simpan, bagikan, dan lestarikan untuk selamanya.
           </p>
-          <ULink to="/register" class="button button-inverse">Buat Akun Gratis Sekarang</ULink>
+          <ULink to="/register" class="button button-inverse">Info Akses Beta</ULink>
         </div>
       </section>
     </main>
@@ -167,7 +169,7 @@ const steps = [
       <div>
         <div class="footer-brand">
           <img src="/logo/screen.png" alt="Logo" class="footer-logo">
-          <span>Heirloom</span>
+          <span>Family Tree</span>
         </div>
         <p>Melestarikan akar untuk menumbuhkan masa depan.</p>
       </div>
@@ -193,7 +195,7 @@ const steps = [
           <UIcon name="i-lucide-camera" class="size-5" />
           <UIcon name="i-lucide-badge" class="size-5" />
         </div>
-        <span class="copyright">© 2024 Heirloom Genealogy. All rights reserved.</span>
+        <span class="copyright">© 2024 Family Tree. All rights reserved.</span>
       </div>
     </footer>
   </div>
@@ -202,7 +204,7 @@ const steps = [
 <style scoped>
 @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap');
 
-.heirloom-page {
+.landing-page {
   --background: #fff8f5;
   --surface: #fff8f5;
   --surface-low: #fbf2ed;
@@ -236,8 +238,8 @@ const steps = [
   font-family: "Plus Jakarta Sans", system-ui, sans-serif;
 }
 
-:global(.dark) .heirloom-page,
-:global(.dark-mode) .heirloom-page {
+:global(.dark) .landing-page,
+:global(.dark-mode) .landing-page {
   --background: #161412;
   --surface: #1e1b18;
   --surface-low: #211e1b;
@@ -267,8 +269,8 @@ const steps = [
   color-scheme: dark;
 }
 
-:global(.light) .heirloom-page,
-:global(.light-mode) .heirloom-page {
+:global(.light) .landing-page,
+:global(.light-mode) .landing-page {
   --background: #fff8f5;
   --surface: #fff8f5;
   --surface-low: #fbf2ed;

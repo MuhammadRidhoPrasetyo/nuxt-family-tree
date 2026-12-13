@@ -4,6 +4,8 @@ definePageMeta({
   middleware: 'auth'
 })
 
+useSeoMeta({ title: 'Donasi' })
+
 type DonationMethod = {
   id: string
   type: 'BANK_TRANSFER' | 'QRIS'
@@ -293,7 +295,7 @@ const submitDonation = async () => {
 
           <UFormField label="Bukti Transfer" required>
             <div class="space-y-2">
-              <UInput type="file" accept="image/jpeg,image/png,image/webp,application/pdf" class="w-full" :disabled="uploading" @change="uploadProof" />
+              <UInput type="file" accept="image/jpeg,image/png,image/gif,image/webp,application/pdf" class="w-full" :disabled="uploading" @change="uploadProof" />
               <p v-if="form.proofFileUrl" class="text-xs text-success">Bukti transfer sudah diunggah.</p>
             </div>
           </UFormField>

@@ -4,6 +4,8 @@ definePageMeta({
   middleware: 'auth'
 })
 
+useSeoMeta({ title: 'Tambah Family Tree' })
+
 const toast = useToast()
 const loading = ref(false)
 const isManualSlug = ref(false)

@@ -4,6 +4,8 @@ definePageMeta({
   middleware: 'admin'
 })
 
+useSeoMeta({ title: 'Kelola User Roles' })
+
 type UserWithRole = {
   id: string
   name: string

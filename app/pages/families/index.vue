@@ -4,6 +4,8 @@ definePageMeta({
   middleware: 'auth'
 })
 
+useSeoMeta({ title: 'Daftar Keluarga' })
+
 type Family = {
   id: string
   name: string

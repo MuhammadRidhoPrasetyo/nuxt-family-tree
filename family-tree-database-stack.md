@@ -831,6 +831,15 @@ SSL            : Let's Encrypt
 Process manager: Docker / PM2 / systemd
 ```
 
+## Media di Cloudflare Workers
+
+- Siapkan bucket R2 privat. Build Worker dengan `FAMILY_MEDIA_BUCKET=nama-bucket bun run build --target=cloudflare_module`. Nama bucket bawaan adalah `family-tree-media`.
+- Nitro menghasilkan `.output/server/wrangler.json` dengan binding R2 `FAMILY_MEDIA` dan Cloudflare Images `IMAGES`. Worker memproses gambar sebelum menyimpannya dan memakai file yang lebih kecil. Bukti transfer PDF langsung disimpan ke R2.
+- Atur `NUXT_DATABASE_URL` ke PostgreSQL yang dapat dijangkau Worker, serta `NUXT_BETTER_AUTH_SECRET` dan `NUXT_PUBLIC_BETTER_AUTH_URL`. Uji binding lokal dengan `npx wrangler dev --local --config .output/server/wrangler.json`.
+- Bucket tetap privat. Foto anggota dilayani melalui `/uploads/` dan bukti transfer melalui API yang memeriksa izin.
+- Untuk membawa unggahan lama ke R2, salin foto dengan key `uploads/<nama-file>` dan bukti transfer dengan key `donation-proofs/<nama-file>`. Nama file dan URL yang tersimpan di database tetap berlaku.
+- `bun run dev` dengan target Node memakai Sharp dan direktori lokal.
+
 ## Environment Variables
 
 ```env

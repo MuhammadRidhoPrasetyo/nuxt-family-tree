@@ -1,8 +1,13 @@
 <script setup lang="ts">
+import type { FormSubmitEvent } from '@nuxt/ui'
+import { createUserSchema } from '#shared/utils/create-user'
+
 definePageMeta({
   layout: 'admin',
   middleware: 'admin'
 })
+
+useSeoMeta({ title: 'Kelola Users' })
 
 type User = {
   id: string
@@ -15,10 +20,45 @@ type User = {
   createdAt: string
 }
 
-const { data, pending } = await useFetch<{ users: User[] }>('/api/admin/users', {
+const { data, pending, refresh } = await useFetch<{ users: User[] }>('/api/admin/users', {
   credentials: 'include',
   default: () => ({ users: [] })
 })
+
+const toast = useToast()
+const creatingUser = ref(false)
+const createUserOpen = ref(false)
+const emptyForm = () => ({ name: '', email: '', password: '' })
+const form = ref(emptyForm())
+
+watch(createUserOpen, (open) => {
+  if (!open) form.value = emptyForm()
+})
+
+const createUser = async ({ data }: FormSubmitEvent<typeof form.value>) => {
+  if (creatingUser.value) return
+  creatingUser.value = true
+
+  try {
+    await $fetch('/api/admin/users', {
+      method: 'POST',
+      body: data,
+      credentials: 'include'
+    })
+    createUserOpen.value = false
+    toast.add({ title: 'Pengguna berhasil ditambahkan', color: 'success' })
+    await refresh()
+  } catch (error) {
+    const response = error as { data?: { message?: string } } | null
+    toast.add({
+      title: 'Gagal menambahkan pengguna',
+      description: response?.data?.message || 'Silakan coba lagi.',
+      color: 'error'
+    })
+  } finally {
+    creatingUser.value = false
+  }
+}
 
 const searchQuery = ref('')
 const selectedRole = ref<string>('ALL')
@@ -77,6 +117,39 @@ const formatDate = (dateStr: string) => {
           Daftar seluruh pengguna terdaftar, status akun, dan peran sistem global mereka.
         </p>
       </div>
+
+      <UModal
+        v-model:open="createUserOpen"
+        title="Tambah Pengguna"
+        description="Akun baru mendapat peran User."
+        :dismissible="!creatingUser"
+        :close="!creatingUser"
+      >
+        <UButton icon="i-lucide-user-plus">Tambah Pengguna</UButton>
+
+        <template #body>
+          <UForm :schema="createUserSchema" :state="form" class="space-y-4" @submit="createUser">
+            <UFormField label="Nama" name="name" required>
+              <UInput v-model="form.name" autocomplete="name" class="w-full" />
+            </UFormField>
+
+            <UFormField label="Email" name="email" required>
+              <UInput v-model="form.email" type="email" autocomplete="email" class="w-full" />
+            </UFormField>
+
+            <UFormField label="Kata Sandi" name="password" required>
+              <UInput v-model="form.password" type="password" autocomplete="new-password" class="w-full" />
+            </UFormField>
+
+            <div class="flex justify-end gap-2">
+              <UButton type="button" color="neutral" variant="outline" :disabled="creatingUser" @click="createUserOpen = false">
+                Batal
+              </UButton>
+              <UButton type="submit" :loading="creatingUser">Buat Akun</UButton>
+            </div>
+          </UForm>
+        </template>
+      </UModal>
     </div>
 
     <UCard>

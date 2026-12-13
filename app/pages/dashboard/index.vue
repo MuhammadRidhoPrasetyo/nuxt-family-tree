@@ -4,6 +4,8 @@ definePageMeta({
   middleware: 'auth'
 })
 
+useSeoMeta({ title: 'Dashboard' })
+
 const currentUser = useCurrentUser()
 const authClient = useAuthClient()
 const toast = useToast()

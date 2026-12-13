@@ -56,6 +56,13 @@ if (error.value) {
   })
 }
 
+useSeoMeta({
+  title: () => {
+    const familyName = data.value?.family.name
+    return familyName ? `Visualisasi ${familyName}` : 'Visualisasi Silsilah'
+  }
+})
+
 // Fetch family members & relations
 const { data: treeData, refresh: refreshTree } = await useFetch<any>(`/api/families/${route.params.id}/members`, {
   credentials: 'include',
@@ -499,7 +506,7 @@ const handleFileUpload = async (event: Event) => {
   } catch (err: any) {
     toast.add({
       title: 'Gagal mengunggah foto',
-      description: err.message || 'Terjadi kesalahan.',
+      description: err.data?.message || err.message || 'Terjadi kesalahan.',
       color: 'error'
     })
   } finally {
@@ -1042,7 +1049,7 @@ const relationTypeToAdd = ref<'parents' | 'partner' | 'sibling' | 'child' | null
 const relationModalTitle = ref('')
 const savingRelation = ref(false)
 
-const relationForm = reactive({
+const relationForm = ref({
   fullName: '',
   gender: 'UNKNOWN',
   fatherName: '',
@@ -1078,8 +1085,8 @@ const openAddParentsModal = () => {
   
   relationTypeToAdd.value = 'parents'
   relationModalTitle.value = 'Tambah Orang Tua'
-  relationForm.fatherName = `Ayah dari ${name}`
-  relationForm.motherName = `Ibu dari ${name}`
+  relationForm.value.fatherName = `Ayah dari ${name}`
+  relationForm.value.motherName = `Ibu dari ${name}`
   isSlideoverOpen.value = false
   isRelationModalOpen.value = true
 }
@@ -1091,8 +1098,8 @@ const openAddPartnerModal = () => {
 
   relationTypeToAdd.value = 'partner'
   relationModalTitle.value = 'Tambah Pasangan'
-  relationForm.fullName = `Pasangan dari ${name}`
-  relationForm.gender = oppGender
+  relationForm.value.fullName = `Pasangan dari ${name}`
+  relationForm.value.gender = oppGender
   isSlideoverOpen.value = false
   isRelationModalOpen.value = true
 }
@@ -1103,8 +1110,8 @@ const openAddSiblingModal = () => {
 
   relationTypeToAdd.value = 'sibling'
   relationModalTitle.value = 'Tambah Saudara'
-  relationForm.fullName = `Saudara dari ${name}`
-  relationForm.gender = 'UNKNOWN'
+  relationForm.value.fullName = `Saudara dari ${name}`
+  relationForm.value.gender = 'UNKNOWN'
   isSlideoverOpen.value = false
   isRelationModalOpen.value = true
 }
@@ -1115,15 +1122,15 @@ const openAddChildModal = () => {
 
   relationTypeToAdd.value = 'child'
   relationModalTitle.value = 'Tambah Anak'
-  relationForm.fullName = `Anak dari ${name}`
-  relationForm.gender = 'UNKNOWN'
+  relationForm.value.fullName = `Anak dari ${name}`
+  relationForm.value.gender = 'UNKNOWN'
   
   // Set default partner if available
   const partners = availablePartners.value
   if (partners.length >= 1 && partners[0]) {
-    relationForm.selectedPartnerId = partners[0].id
+    relationForm.value.selectedPartnerId = partners[0].id
   } else {
-    relationForm.selectedPartnerId = ''
+    relationForm.value.selectedPartnerId = ''
   }
   
   isSlideoverOpen.value = false
@@ -1144,7 +1151,7 @@ const submitRelation = async () => {
     const selectedMember = treeData.value?.members.find((m: any) => m.id === selectedNodeId.value)
     
     if (relationTypeToAdd.value === 'parents') {
-      if (!relationForm.fatherName.trim() || !relationForm.motherName.trim()) {
+      if (!relationForm.value.fatherName.trim() || !relationForm.value.motherName.trim()) {
         toast.add({ title: 'Validasi gagal', description: 'Nama Ayah & Ibu wajib diisi.', color: 'warning' })
         savingRelation.value = false
         return
@@ -1152,13 +1159,13 @@ const submitRelation = async () => {
 
       const fatherRes = await $fetch<{ member: { id: string } }>(`/api/families/${route.params.id}/members`, {
         method: 'POST',
-        body: { fullName: relationForm.fatherName.trim(), gender: 'MALE', isAlive: true },
+        body: { fullName: relationForm.value.fatherName.trim(), gender: 'MALE', isAlive: true },
         credentials: 'include'
       })
 
       const motherRes = await $fetch<{ member: { id: string } }>(`/api/families/${route.params.id}/members`, {
         method: 'POST',
-        body: { fullName: relationForm.motherName.trim(), gender: 'FEMALE', isAlive: true },
+        body: { fullName: relationForm.value.motherName.trim(), gender: 'FEMALE', isAlive: true },
         credentials: 'include'
       })
 
@@ -1184,7 +1191,7 @@ const submitRelation = async () => {
     } 
     
     else if (relationTypeToAdd.value === 'partner') {
-      if (!relationForm.fullName.trim()) {
+      if (!relationForm.value.fullName.trim()) {
         toast.add({ title: 'Validasi gagal', description: 'Nama Pasangan wajib diisi.', color: 'warning' })
         savingRelation.value = false
         return
@@ -1192,7 +1199,7 @@ const submitRelation = async () => {
 
       const partnerRes = await $fetch<{ member: { id: string } }>(`/api/families/${route.params.id}/members`, {
         method: 'POST',
-        body: { fullName: relationForm.fullName.trim(), gender: relationForm.gender, isAlive: true },
+        body: { fullName: relationForm.value.fullName.trim(), gender: relationForm.value.gender, isAlive: true },
         credentials: 'include'
       })
 
@@ -1206,7 +1213,7 @@ const submitRelation = async () => {
     } 
     
     else if (relationTypeToAdd.value === 'sibling') {
-      if (!relationForm.fullName.trim()) {
+      if (!relationForm.value.fullName.trim()) {
         toast.add({ title: 'Validasi gagal', description: 'Nama Saudara wajib diisi.', color: 'warning' })
         savingRelation.value = false
         return
@@ -1214,7 +1221,7 @@ const submitRelation = async () => {
 
       const siblingRes = await $fetch<{ member: { id: string } }>(`/api/families/${route.params.id}/members`, {
         method: 'POST',
-        body: { fullName: relationForm.fullName.trim(), gender: relationForm.gender, isAlive: true },
+        body: { fullName: relationForm.value.fullName.trim(), gender: relationForm.value.gender, isAlive: true },
         credentials: 'include'
       })
 
@@ -1231,7 +1238,7 @@ const submitRelation = async () => {
     } 
     
     else if (relationTypeToAdd.value === 'child') {
-      if (!relationForm.fullName.trim()) {
+      if (!relationForm.value.fullName.trim()) {
         toast.add({ title: 'Validasi gagal', description: 'Nama Anak wajib diisi.', color: 'warning' })
         savingRelation.value = false
         return
@@ -1239,7 +1246,7 @@ const submitRelation = async () => {
 
       const childRes = await $fetch<{ member: { id: string } }>(`/api/families/${route.params.id}/members`, {
         method: 'POST',
-        body: { fullName: relationForm.fullName.trim(), gender: relationForm.gender, isAlive: true },
+        body: { fullName: relationForm.value.fullName.trim(), gender: relationForm.value.gender, isAlive: true },
         credentials: 'include'
       })
 
@@ -1251,12 +1258,12 @@ const submitRelation = async () => {
       })
 
       // Link to selected partner (second parent) if provided
-      if (relationForm.selectedPartnerId) {
-        const partner = treeData.value?.members.find((m: any) => m.id === relationForm.selectedPartnerId)
+      if (relationForm.value.selectedPartnerId) {
+        const partner = treeData.value?.members.find((m: any) => m.id === relationForm.value.selectedPartnerId)
         const partnerRole = partner?.gender === 'MALE' ? 'FATHER' : partner?.gender === 'FEMALE' ? 'MOTHER' : 'PARENT'
         await $fetch(`/api/families/${route.params.id}/relations`, {
           method: 'POST',
-          body: { type: 'PARENT_CHILD', parentId: relationForm.selectedPartnerId, childId: childRes.member.id, parentRole: partnerRole },
+          body: { type: 'PARENT_CHILD', parentId: relationForm.value.selectedPartnerId, childId: childRes.member.id, parentRole: partnerRole },
           credentials: 'include'
         })
       }
@@ -1267,11 +1274,11 @@ const submitRelation = async () => {
     isRelationModalOpen.value = false
     isSlideoverOpen.value = false
     relationTypeToAdd.value = null
-    relationForm.fullName = ''
-    relationForm.gender = 'UNKNOWN'
-    relationForm.fatherName = ''
-    relationForm.motherName = ''
-    relationForm.selectedPartnerId = ''
+    relationForm.value.fullName = ''
+    relationForm.value.gender = 'UNKNOWN'
+    relationForm.value.fatherName = ''
+    relationForm.value.motherName = ''
+    relationForm.value.selectedPartnerId = ''
     await refreshTree()
   } catch (err: any) {
     toast.add({ title: 'Gagal menambahkan relasi', description: err?.message, color: 'error' })
@@ -1540,7 +1547,7 @@ const submitRelation = async () => {
                     <div class="flex-1 space-y-1">
                       <input 
                         type="file" 
-                        accept="image/*" 
+                        accept="image/jpeg,image/png,image/gif,image/webp"
                         class="hidden" 
                         ref="fileInputRef" 
                         @change="handleFileUpload" 
@@ -1569,7 +1576,7 @@ const submitRelation = async () => {
                           Hapus
                         </UButton>
                       </div>
-                      <p class="text-[10px] text-muted">Format: JPG, PNG, WEBP (Maks. 2MB)</p>
+                      <p class="text-[10px] text-muted">Format JPG, PNG, GIF, atau WebP. Maksimal 2 MB.</p>
                     </div>
                   </div>
                 </UFormField>

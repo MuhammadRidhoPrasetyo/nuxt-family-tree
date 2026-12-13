@@ -1,4 +1,7 @@
 import path from 'path'
+import { isError, type H3Event } from 'h3'
+import { compressImage } from '#image-processor'
+import type { ImageCompressionOptions } from '../media/image-options'
 
 type AllowedFileKind = 'image' | 'pdf'
 
@@ -25,7 +28,7 @@ const pdfSignature = {
   matches: (data: Buffer) => data.subarray(0, 5).toString('ascii') === '%PDF-'
 }
 
-export function validateUploadedFile(
+function validateUploadedFile(
   file: { filename?: string, type?: string, data?: Buffer },
   options: FileValidationOptions
 ): FileValidationResult {
@@ -77,5 +80,32 @@ export function validateUploadedFile(
   }
 
   return detected
+}
+
+export async function prepareUploadedFile(
+  event: H3Event,
+  file: { filename?: string, type?: string, data: Buffer },
+  options: FileValidationOptions & { image: ImageCompressionOptions }
+) {
+  const { extension, mimeType } = validateUploadedFile(file, options)
+  const original = { extension, mimeType, data: file.data }
+
+  if (mimeType === 'application/pdf') return original
+
+  let compressed: Buffer
+  try {
+    compressed = await compressImage(event, file.data, options.image)
+  } catch (error) {
+    if (isError(error)) throw error
+    throw createError({
+      statusCode: 400,
+      statusMessage: 'Bad Request',
+      message: 'Gambar tidak dapat diproses. Periksa kembali format dan resolusinya.'
+    })
+  }
+
+  return compressed.length < original.data.length
+    ? { extension: '.webp', mimeType: 'image/webp', data: compressed }
+    : original
 }
 

@@ -5,10 +5,26 @@ import * as schema from '../database/schema'
 const config = useRuntimeConfig()
 const databaseUrl = config.databaseUrl
 
-export const pool = new Pool({
+const poolOptions = {
   connectionString: getDatabaseUrl(databaseUrl),
   connectionTimeoutMillis: 5000
-})
+}
+
+const nodePool = new Pool(poolOptions)
+
+export const pool = import.meta.preset?.startsWith('cloudflare')
+  ? new Proxy(nodePool, {
+      get(target, key, receiver) {
+        if (key !== 'query' && key !== 'connect') return Reflect.get(target, key, receiver)
+
+        return (...args: unknown[]) => {
+          const event = useEvent()
+          const requestPool = (event.context.workerDatabasePool ??= new Pool(poolOptions)) as Pool
+          return Reflect.apply(requestPool[key], requestPool, args)
+        }
+      }
+    })
+  : nodePool
 
 export const db = drizzle(pool, { schema })
 

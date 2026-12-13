@@ -4,6 +4,8 @@ definePageMeta({
   middleware: 'admin'
 })
 
+useSeoMeta({ title: 'Kelola Hak Akses' })
+
 type Role = {
   id: string
   name: string
