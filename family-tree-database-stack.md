@@ -834,11 +834,19 @@ Process manager: Docker / PM2 / systemd
 ## Media di Cloudflare Workers
 
 - Siapkan bucket R2 privat. Build Worker dengan `FAMILY_MEDIA_BUCKET=nama-bucket bun run build --target=cloudflare_module`. Nama bucket bawaan adalah `family-tree-media`.
-- Nitro menghasilkan `.output/server/wrangler.json` dengan binding R2 `FAMILY_MEDIA` dan Cloudflare Images `IMAGES`. Worker memproses gambar sebelum menyimpannya dan memakai file yang lebih kecil. Bukti transfer PDF langsung disimpan ke R2.
+- Nitro menghasilkan `.output/server/wrangler.json` dengan binding R2 `FAMILY_MEDIA` dan Cloudflare Images `IMAGES`. Biarkan routing aset statis pada pengaturan bawaan agar JS, CSS, dan logo langsung dilayani oleh Workers Static Assets.
 - Atur `NUXT_DATABASE_URL` ke PostgreSQL yang dapat dijangkau Worker, serta `NUXT_BETTER_AUTH_SECRET` dan `NUXT_PUBLIC_BETTER_AUTH_URL`. Uji binding lokal dengan `npx wrangler dev --local --config .output/server/wrangler.json`.
-- Bucket tetap privat. Foto anggota dilayani melalui `/uploads/` dan bukti transfer melalui API yang memeriksa izin.
+- Bucket tetap privat. Foto anggota baru disimpan sebagai satu avatar WebP maksimal 256 px. `/uploads/` memberi cache browser privat selama lima menit. Bukti transfer dilayani melalui API yang memeriksa izin.
+- Unggahan baru berada di `pending/` sampai formulir berhasil disimpan. Tambahkan aturan R2 untuk kedaluwarsa setelah dua hari pada prefix itu melalui dashboard atau `npx wrangler r2 bucket lifecycle add NAMA_BUCKET expire-pending-media pending/ --expire-days 2`.
 - Untuk membawa unggahan lama ke R2, salin foto dengan key `uploads/<nama-file>` dan bukti transfer dengan key `donation-proofs/<nama-file>`. Nama file dan URL yang tersimpan di database tetap berlaku.
-- `bun run dev` dengan target Node memakai Sharp dan direktori lokal.
+- Super admin dapat menjalankan inventaris baca-saja di `GET /api/admin/media-orphans?directory=uploads` atau `directory=donation-proofs`. Respons melaporkan kandidat yang berumur lebih dari tujuh hari, jumlah byte, dan `nextCursor` untuk diteruskan pada parameter `cursor`. Referensi dari anggota yang dihapus secara lunak tetap dihitung.
+- `bun run dev` dengan target Node memakai Sharp dan direktori `storage/private` untuk unggahan baru.
+
+## Operasional Neon
+
+- Jalankan `bun run db:migrate` sebelum deploy Worker. Langkah ini juga berlaku setelah pemasangan database melalui `scripts/bootstrap-neon.sql`. Migrasi menyiapkan versi pohon yang dipakai untuk pengecekan tautan berbagi.
+- Arahkan uptime monitor rutin ke `/api/health/live`, yang hanya memeriksa Worker. Gunakan `/api/health` untuk memeriksa koneksi database.
+- Catat network transfer, compute (CU-hours), dan History di Neon Console sebelum dan setelah rilis. Untuk menentukan retensi audit, ukur tabel dan indeksnya dengan `SELECT pg_size_pretty(pg_total_relation_size('audit_logs'));` lalu sesuaikan retensi dengan kebutuhan pemulihan dan audit.
 
 ## Environment Variables
 

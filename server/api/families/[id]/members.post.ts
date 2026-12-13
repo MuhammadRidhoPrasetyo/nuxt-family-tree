@@ -4,6 +4,7 @@ import { db } from '../../../utils/db'
 import { requireCurrentUser } from '../../../utils/session'
 import { eq, and } from 'drizzle-orm'
 import { logAction } from '../../../utils/audit'
+import { discardStagedMedia, promoteMemberPhoto } from '../../../utils/mediaStorage'
 
 const CreateMemberSchema = z.object({
   fullName: z.string().trim().min(2).max(150),
@@ -60,6 +61,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const body = await readValidatedBody(event, (data) => CreateMemberSchema.parse(data))
+  const discard = await promoteMemberPhoto(event, body.photoUrl, user.id, familyId)
 
   const [member] = await db
     .insert(familyMembers)
@@ -95,6 +97,7 @@ export default defineEventHandler(async (event) => {
     })
   }
 
+  await discardStagedMedia(discard)
   await logAction(event, {
     userId: user.id,
     familyId,

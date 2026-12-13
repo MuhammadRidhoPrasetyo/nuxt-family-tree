@@ -1,10 +1,10 @@
 import { requireCurrentUser } from '../../utils/session'
 import { ok } from '../../utils/api'
-import { writeMediaFile } from '../../utils/mediaStorage'
+import { stageMediaFile } from '../../utils/mediaStorage'
 import { prepareUploadedFile } from '../../utils/upload'
 
 export default defineEventHandler(async (event) => {
-  await requireCurrentUser(event)
+  const user = await requireCurrentUser(event)
 
   const formData = await readMultipartFormData(event)
   if (!formData || formData.length === 0) {
@@ -30,8 +30,8 @@ export default defineEventHandler(async (event) => {
     image: { maxDimension: 2048, quality: 90 }
   })
 
-  const newFilename = `donation-proof-${crypto.randomUUID()}${proof.extension}`
-  await writeMediaFile(event, 'donation-proofs', newFilename, proof)
+  const newFilename = `donation-proof-staged-${crypto.randomUUID()}${proof.extension}`
+  await stageMediaFile(event, 'donation-proofs', newFilename, proof, [user.id])
 
   return ok({
     url: `/api/donations/proofs/${newFilename}`

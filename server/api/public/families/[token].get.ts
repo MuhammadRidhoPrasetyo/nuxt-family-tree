@@ -8,13 +8,21 @@ export default defineEventHandler(async (event) => {
   setHeader(event, 'x-robots-tag', 'noindex, nofollow')
   const token = getRouterParam(event, 'token') || ''
   if (!/^[a-f0-9]{64}$/.test(token)) throw createError({ statusCode: 404, message: 'Tautan tidak ditemukan.' })
-  const [row] = await db.select({ link: familyShareLinks, family: { id: families.id, name: families.name } })
+  const [row] = await db.select({
+    link: { expiresAt: familyShareLinks.expiresAt, revokedAt: familyShareLinks.revokedAt },
+    family: { id: families.id, name: families.name },
+    treeVersion: families.treeVersion
+  })
     .from(familyShareLinks).innerJoin(families, eq(families.id, familyShareLinks.familyId))
     .where(and(eq(familyShareLinks.token, token), isNull(families.deletedAt))).limit(1)
   if (!row) throw createError({ statusCode: 404, message: 'Tautan tidak ditemukan.' })
   if (!isFamilyShareActive(row.link)) {
     throw createError({ statusCode: 410, message: 'Tautan telah kedaluwarsa atau dicabut.' })
   }
+  const etag = `W/"${row.treeVersion}"`
+  setHeader(event, 'etag', etag)
+  if (getHeader(event, 'if-none-match') === etag) return sendNoContent(event, 304)
+
   const familyId = row.family.id
   const [privacy] = await db.select().from(privacySettings).where(eq(privacySettings.familyId, familyId)).limit(1)
   const allMembers = await db.select({
@@ -31,5 +39,5 @@ export default defineEventHandler(async (event) => {
   const partners = (await db.select({ id: marriages.id, partner1Id: marriages.partner1Id, partner2Id: marriages.partner2Id })
     .from(marriages).where(eq(marriages.familyId, familyId)))
     .filter(marriage => ids.has(marriage.partner1Id) && ids.has(marriage.partner2Id))
-  return { family: row.family, expiresAt: row.link.expiresAt, members, relations, marriages: partners }
+  return { family: row.family, expiresAt: row.link.expiresAt, treeVersion: row.treeVersion, members, relations, marriages: partners }
 })

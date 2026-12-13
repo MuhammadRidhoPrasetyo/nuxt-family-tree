@@ -1,4 +1,4 @@
-import { eq, and, isNull } from 'drizzle-orm'
+import { eq, and, isNull, getTableColumns } from 'drizzle-orm'
 import {
   families,
   familyMembers,
@@ -11,6 +11,26 @@ import {
 } from '../../../database/schema'
 import { db } from '../../../utils/db'
 import { requireCurrentUser } from '../../../utils/session'
+import { visibleFamilyMember } from '../../../utils/familyMemberPrivacy'
+
+const treeMemberColumns = {
+  id: familyMembers.id,
+  fullName: familyMembers.fullName,
+  nickname: familyMembers.nickname,
+  gender: familyMembers.gender,
+  isAlive: familyMembers.isAlive,
+  birthDate: familyMembers.birthDate,
+  birthPlace: familyMembers.birthPlace,
+  deathDate: familyMembers.deathDate,
+  deathPlace: familyMembers.deathPlace,
+  occupation: familyMembers.occupation,
+  education: familyMembers.education,
+  address: familyMembers.address,
+  bio: familyMembers.bio,
+  photoUrl: familyMembers.photoUrl,
+  positionX: familyMembers.positionX,
+  positionY: familyMembers.positionY
+}
 
 type NodeViewMode = 'CLASSIC_CARD' | 'COMPACT_MINIMAL' | 'DETAILED_PROFILE' | 'MEMORIAL_STYLE'
 
@@ -49,6 +69,7 @@ const isMissingPreferenceSchemaError = (error: unknown) => {
 export default defineEventHandler(async (event) => {
   const user = await requireCurrentUser(event)
   const familyId = getRouterParam(event, 'id')
+  const treeOnly = getQuery(event).view === 'tree'
 
   if (!familyId) {
     throw createError({
@@ -133,7 +154,7 @@ export default defineEventHandler(async (event) => {
 
   let privacy = existingSettings[0]
 
-  if (!privacy) {
+  if (!privacy && !treeOnly) {
     await db
       .insert(privacySettings)
       .values({ familyId })
@@ -148,7 +169,7 @@ export default defineEventHandler(async (event) => {
     privacy = newSettings
   }
 
-  if (!privacy) {
+  if (!privacy && !treeOnly) {
     throw createError({
       statusCode: 500,
       message: 'Gagal memuat pengaturan privasi.'
@@ -168,7 +189,7 @@ export default defineEventHandler(async (event) => {
       ))
       .limit(1)
 
-    if (!storedPreferences) {
+    if (!storedPreferences && !treeOnly) {
       await db
         .insert(familyTreePreferences)
         .values({ familyId, userId: user.id })
@@ -194,7 +215,7 @@ export default defineEventHandler(async (event) => {
   }
 
   let members = await db
-    .select()
+    .select(treeOnly ? treeMemberColumns : getTableColumns(familyMembers))
     .from(familyMembers)
     .where(
       and(
@@ -205,28 +226,7 @@ export default defineEventHandler(async (event) => {
 
   // Enforce privacy settings for VIEWER role
   if (userRole.role === 'VIEWER') {
-    if (!privacy.showLivingPeople) {
-      members = members.filter(m => !m.isAlive)
-    }
-    members = members.map(m => {
-      const masked = { ...m }
-      if (!privacy.showBirthDate) {
-        masked.birthDate = null
-        masked.birthPlace = null
-      }
-      if (!privacy.showDeathDate) {
-        masked.deathDate = null
-        masked.deathPlace = null
-      }
-      if (!privacy.showContact) {
-        masked.email = null
-        masked.phone = null
-        masked.address = null
-      }
-      // Always hide private notes from viewers
-      masked.notesPrivate = null
-      return masked
-    })
+    members = members.map(member => visibleFamilyMember(member, privacy)).filter(member => member !== null)
   }
 
   const visibleMemberIds = new Set(members.map(m => m.id))

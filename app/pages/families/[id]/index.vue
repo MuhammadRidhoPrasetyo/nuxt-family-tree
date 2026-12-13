@@ -66,6 +66,7 @@ useSeoMeta({
 // Fetch family members & relations
 const { data: treeData, refresh: refreshTree } = await useFetch<any>(`/api/families/${route.params.id}/members`, {
   credentials: 'include',
+  query: { view: 'tree' },
   default: () => ({ members: [], relations: [], marriages: [], preferences: defaultTreePreferences, nodePreferences: [] })
 })
 
@@ -153,6 +154,10 @@ watch(treePreferences, () => {
 const isSlideoverOpen = ref(false)
 const selectedNodeId = ref<string | null>(null)
 const savingMember = ref(false)
+const uploadingPhoto = ref(false)
+let memberOpenRequest = 0
+let photoUploadRequest = 0
+const stagedPhoto = shallowRef<{ url: string, preview: string }>()
 
 const tabs = [
   { label: 'Dasar', slot: 'basic' },
@@ -181,6 +186,23 @@ const memberForm = reactive({
   photoUrl: ''
 })
 
+const memberPhotoPreview = computed(() => stagedPhoto.value?.url === memberForm.photoUrl
+  ? stagedPhoto.value.preview
+  : memberForm.photoUrl)
+
+const clearPhotoPreview = () => {
+  if (stagedPhoto.value) URL.revokeObjectURL(stagedPhoto.value.preview)
+  stagedPhoto.value = undefined
+}
+watch(() => memberForm.photoUrl, url => {
+  if (stagedPhoto.value?.url !== url) clearPhotoPreview()
+})
+onBeforeUnmount(() => {
+  memberOpenRequest++
+  photoUploadRequest++
+  clearPhotoPreview()
+})
+
 const genderItems = [
   { label: 'Laki-laki', value: 'MALE' },
   { label: 'Perempuan', value: 'FEMALE' },
@@ -188,6 +210,10 @@ const genderItems = [
 ]
 
 const resetForm = () => {
+  memberOpenRequest++
+  photoUploadRequest++
+  uploadingPhoto.value = false
+  clearPhotoPreview()
   selectedNodeId.value = null
   memberForm.fullName = ''
   memberForm.nickname = ''
@@ -213,10 +239,48 @@ const openCreateMode = () => {
   isSlideoverOpen.value = true
 }
 
-const onNodeClick = ({ node }: any) => {
-  selectedNodeId.value = node.id
-  const member = node.data
-  selectedNodePreferenceMode.value = nodePreferenceMap.value.get(node.id)?.nodeViewMode || 'INHERIT'
+const onNodeClick = async ({ node }: { node: { id: string } }) => {
+  const request = ++memberOpenRequest
+  try {
+    const { member } = await $fetch<{ member: EditableMember }>(`/api/families/${route.params.id}/members/${node.id}`)
+    if (request !== memberOpenRequest) return
+    openMemberForm(node.id, member)
+  } catch (err: any) {
+    if (request !== memberOpenRequest) return
+    toast.add({
+      title: 'Gagal memuat detail anggota',
+      description: err.data?.message || err.message,
+      color: 'error'
+    })
+  }
+}
+
+type EditableMember = {
+  fullName: string
+  nickname: string | null
+  gender: string
+  occupation: string | null
+  education: string | null
+  religion: string | null
+  birthPlace: string | null
+  birthDate: string | null
+  isAlive: boolean
+  deathPlace: string | null
+  deathDate: string | null
+  phone: string | null
+  email: string | null
+  address: string | null
+  bio: string | null
+  notesPrivate: string | null
+  photoUrl: string | null
+}
+
+const openMemberForm = (id: string, member: EditableMember) => {
+  photoUploadRequest++
+  uploadingPhoto.value = false
+  clearPhotoPreview()
+  selectedNodeId.value = id
+  selectedNodePreferenceMode.value = nodePreferenceMap.value.get(id)?.nodeViewMode || 'INHERIT'
   memberForm.fullName = member.fullName || ''
   memberForm.nickname = member.nickname || ''
   memberForm.gender = member.gender || 'UNKNOWN'
@@ -320,7 +384,6 @@ const onNodeDragStop = async ({ node }: any) => {
   }
 }
 
-const uploadingPhoto = ref(false)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
 const handleFileUpload = async (event: Event) => {
@@ -340,29 +403,35 @@ const handleFileUpload = async (event: Event) => {
   const formData = new FormData()
   formData.append('file', file)
 
+  const uploadRequest = ++photoUploadRequest
   uploadingPhoto.value = true
   try {
     const res = await $fetch<{ url: string }>(`/api/families/${route.params.id}/members/upload`, {
       method: 'POST',
       body: formData
     })
+    if (uploadRequest !== photoUploadRequest || !isSlideoverOpen.value) return
+    clearPhotoPreview()
     memberForm.photoUrl = res.url
+    stagedPhoto.value = { url: res.url, preview: URL.createObjectURL(file) }
     toast.add({
       title: 'Foto berhasil diunggah',
       color: 'success'
     })
   } catch (err: any) {
+    if (uploadRequest !== photoUploadRequest || !isSlideoverOpen.value) return
     toast.add({
       title: 'Gagal mengunggah foto',
       description: err.data?.message || err.message || 'Terjadi kesalahan.',
       color: 'error'
     })
   } finally {
-    uploadingPhoto.value = false
+    if (uploadRequest === photoUploadRequest) uploadingPhoto.value = false
   }
 }
 
 const saveMember = async () => {
+  if (uploadingPhoto.value || savingMember.value) return
   if (!memberForm.fullName.trim()) {
     toast.add({ title: 'Validasi gagal', description: 'Nama Lengkap wajib diisi.', color: 'warning' })
     return
@@ -1389,7 +1458,7 @@ const submitRelation = async () => {
               <div class="space-y-4 pt-4">
                 <UFormField label="Foto Anggota" name="photoUpload">
                   <div class="flex items-center gap-3">
-                    <UAvatar v-slot v-if="memberForm.photoUrl" :src="memberForm.photoUrl" size="lg" class="border border-default" />
+                    <UAvatar v-slot v-if="memberPhotoPreview" :src="memberPhotoPreview" size="lg" class="border border-default" />
                     <div v-else class="size-12 rounded-full bg-default flex items-center justify-center border border-default text-muted">
                       <UIcon name="i-lucide-user" class="size-6" />
                     </div>
@@ -1464,7 +1533,7 @@ const submitRelation = async () => {
             <UButton color="neutral" variant="outline" @click="isSlideoverOpen = false">
               Batal
             </UButton>
-            <UButton type="submit" icon="i-lucide-save" :loading="savingMember" @click="saveMember">
+            <UButton type="submit" icon="i-lucide-save" :loading="savingMember" :disabled="uploadingPhoto" @click="saveMember">
               Simpan
             </UButton>
           </div>

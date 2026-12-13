@@ -1,10 +1,10 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import path from 'path'
 import { z } from 'zod'
 import { donations, siteDonationSettings } from '../../database/schema'
 import { db } from '../../utils/db'
 import { ok, parseWithZod } from '../../utils/api'
-import { mediaFileExists } from '../../utils/mediaStorage'
+import { discardStagedMedia, mediaFileExists, promoteStagedMedia } from '../../utils/mediaStorage'
 import { requireCurrentUser } from '../../utils/session'
 
 const createDonationSchema = z.object({
@@ -15,7 +15,7 @@ const createDonationSchema = z.object({
   amount: z.coerce.number().positive().max(9999999999),
   transferSenderName: z.string().trim().max(150).optional().nullable(),
   transferNote: z.string().trim().max(2000).optional().nullable(),
-  proofFileUrl: z.string().regex(/^\/api\/donations\/proofs\/donation-proof-[a-f0-9-]+\.(jpg|png|gif|webp|pdf)$/)
+  proofFileUrl: z.string().regex(/^\/api\/donations\/proofs\/donation-proof-(?:staged-)?[a-f0-9-]+\.(jpg|png|gif|webp|pdf)$/)
 })
 
 export default defineEventHandler(async (event) => {
@@ -37,12 +37,22 @@ export default defineEventHandler(async (event) => {
   }
 
   const proofFilename = path.basename(body.proofFileUrl)
-  if (!await mediaFileExists(event, 'donation-proofs', proofFilename)) {
-    throw createError({
-      statusCode: 400,
-      statusMessage: 'Bad Request',
-      message: 'File bukti transfer tidak valid.'
-    })
+  const isStaged = proofFilename.startsWith('donation-proof-staged-')
+  const getExistingDonation = async () => {
+    const [existing] = await db.select().from(donations).where(and(
+      eq(donations.proofFileUrl, body.proofFileUrl),
+      eq(donations.userId, currentUser.id)
+    )).limit(1)
+    return existing
+  }
+
+  const discard = isStaged
+    ? await promoteStagedMedia(event, 'donation-proofs', proofFilename, [currentUser.id])
+    : undefined
+  if (isStaged ? !discard : !await mediaFileExists(event, 'donation-proofs', proofFilename)) {
+    const existing = isStaged && await getExistingDonation()
+    if (existing) return ok({ donation: existing })
+    throw createError({ statusCode: 400, message: 'File bukti transfer tidak tersedia. Unggah ulang file tersebut.' })
   }
 
   const [donation] = await db.insert(donations).values({
@@ -56,7 +66,13 @@ export default defineEventHandler(async (event) => {
     transferNote: body.transferNote || null,
     proofFileUrl: body.proofFileUrl,
     status: 'UNDER_REVIEW'
-  }).returning()
+  }).onConflictDoNothing().returning()
 
+  if (!donation) {
+    const existing = isStaged && await getExistingDonation()
+    if (existing) return ok({ donation: existing })
+    throw createError({ statusCode: 409, message: 'Bukti transfer sudah digunakan.' })
+  }
+  await discardStagedMedia(discard)
   return ok({ donation })
 })

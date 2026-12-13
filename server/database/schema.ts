@@ -104,6 +104,7 @@ export const families = pgTable('families', {
   slug: varchar('slug', { length: 180 }).notNull(),
   description: text('description'),
   visibility: visibilityEnum('visibility').notNull().default('PRIVATE'),
+  treeVersion: bigint('tree_version', { mode: 'number' }).notNull().default(0),
   createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { mode: 'date' }).notNull().defaultNow(),
   deletedAt: timestamp('deleted_at', { mode: 'date' })
@@ -356,7 +357,9 @@ export const donations = pgTable('donations', {
   index('donations_user_id_idx').on(table.userId),
   index('donations_payment_method_id_idx').on(table.paymentMethodId),
   index('donations_status_idx').on(table.status),
-  index('donations_created_at_idx').on(table.createdAt)
+  index('donations_created_at_idx').on(table.createdAt),
+  uniqueIndex('donations_staged_proof_idx').on(table.proofFileUrl)
+    .where(sql`${table.proofFileUrl} LIKE '/api/donations/proofs/donation-proof-staged-%'`)
 ])
 
 export const auditLogs = pgTable('audit_logs', {

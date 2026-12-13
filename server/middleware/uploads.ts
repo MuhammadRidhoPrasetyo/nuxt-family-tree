@@ -35,6 +35,6 @@ export default defineEventHandler(async (event) => {
   const ext = path.extname(filename).toLowerCase()
   setHeader(event, 'content-type', contentTypes[ext] || 'application/octet-stream')
   setHeader(event, 'x-content-type-options', 'nosniff')
-  setHeader(event, 'cache-control', 'public, max-age=31536000, immutable')
+  setHeader(event, 'cache-control', 'private, max-age=300')
   return sendStream(event, stream)
 })

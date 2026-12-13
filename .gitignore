@@ -4,6 +4,7 @@
 .bun
 .wrangler
 tmp
+storage/private
 node_modules
 dist
 .env

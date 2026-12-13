@@ -1,6 +1,6 @@
 import { requireCurrentUser } from '../../../../utils/session'
 import { ok, parseUuidParam, requireFamilyRole } from '../../../../utils/api'
-import { writeMediaFile } from '../../../../utils/mediaStorage'
+import { stageMediaFile } from '../../../../utils/mediaStorage'
 import { prepareUploadedFile } from '../../../../utils/upload'
 
 export default defineEventHandler(async (event) => {
@@ -29,11 +29,12 @@ export default defineEventHandler(async (event) => {
   const image = await prepareUploadedFile(event, file, {
     allowedKinds: ['image'],
     maxSize: 5 * 1024 * 1024,
-    image: { maxDimension: 1024, quality: 80 }
+    image: { maxDimension: 256, quality: 80, animated: false },
+    requireWebP: true
   })
 
-  const newFilename = `${crypto.randomUUID()}${image.extension}`
-  await writeMediaFile(event, 'uploads', newFilename, image)
+  const newFilename = `member-photo-${crypto.randomUUID()}${image.extension}`
+  await stageMediaFile(event, 'uploads', newFilename, image, [user.id, familyId])
 
   return ok({
     url: `/uploads/${newFilename}`

@@ -116,7 +116,7 @@ const memorialQuote = computed(() => props.member.bio || 'A life that touches ot
           class="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-zinc-100 shadow-sm dark:bg-zinc-900"
           :class="genderPhotoClass"
         >
-          <img v-if="member.photoUrl" :src="member.photoUrl" :alt="member.fullName" class="size-full object-cover">
+          <img v-if="member.photoUrl" :src="member.photoUrl" :alt="member.fullName" loading="lazy" decoding="async" class="size-full object-cover">
           <UIcon v-else :name="fallbackIcon" class="size-7 text-zinc-500" />
         </div>
 
@@ -150,7 +150,7 @@ const memorialQuote = computed(() => props.member.bio || 'A life that touches ot
         v-if="effectiveSettings.showPhotos"
         class="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-900"
       >
-        <img v-if="member.photoUrl" :src="member.photoUrl" :alt="member.fullName" class="size-full object-cover">
+        <img v-if="member.photoUrl" :src="member.photoUrl" :alt="member.fullName" loading="lazy" decoding="async" class="size-full object-cover">
         <UIcon v-else :name="fallbackIcon" class="size-5 text-zinc-500" />
       </div>
       <div class="min-w-0 text-left">
@@ -173,7 +173,7 @@ const memorialQuote = computed(() => props.member.bio || 'A life that touches ot
           v-if="effectiveSettings.showPhotos"
           class="absolute -bottom-6 left-6 flex size-16 items-center justify-center overflow-hidden rounded-lg border-4 border-white bg-zinc-100 shadow-md dark:border-zinc-950 dark:bg-zinc-900"
         >
-          <img v-if="member.photoUrl" :src="member.photoUrl" :alt="member.fullName" class="size-full object-cover">
+          <img v-if="member.photoUrl" :src="member.photoUrl" :alt="member.fullName" loading="lazy" decoding="async" class="size-full object-cover">
           <UIcon v-else :name="fallbackIcon" class="size-7 text-zinc-500" />
         </div>
         <span class="absolute right-4 top-3 rounded bg-white/20 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
@@ -224,7 +224,7 @@ const memorialQuote = computed(() => props.member.bio || 'A life that touches ot
           v-if="effectiveSettings.showPhotos"
           class="flex h-32 w-24 items-center justify-center overflow-hidden border border-zinc-300 bg-zinc-100 shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
         >
-          <img v-if="member.photoUrl" :src="member.photoUrl" :alt="member.fullName" class="size-full object-cover grayscale opacity-80">
+          <img v-if="member.photoUrl" :src="member.photoUrl" :alt="member.fullName" loading="lazy" decoding="async" class="size-full object-cover grayscale opacity-80">
           <UIcon v-else :name="fallbackIcon" class="size-9 text-zinc-500" />
         </div>
         <div class="absolute -bottom-2 -right-2 bg-zinc-50 p-1 dark:bg-zinc-950">

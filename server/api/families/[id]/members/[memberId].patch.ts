@@ -4,6 +4,7 @@ import { db } from '../../../../utils/db'
 import { requireCurrentUser } from '../../../../utils/session'
 import { eq, and } from 'drizzle-orm'
 import { logAction } from '../../../../utils/audit'
+import { discardStagedMedia, promoteMemberPhoto } from '../../../../utils/mediaStorage'
 
 const UpdateMemberSchema = z.object({
   fullName: z.string().trim().min(2).max(150),
@@ -73,6 +74,14 @@ export default defineEventHandler(async (event) => {
     )
     .limit(1)
 
+  if (!oldMember) {
+    throw createError({ statusCode: 404, message: 'Anggota keluarga tidak ditemukan.' })
+  }
+  const photoUrl = body.photoUrl || null
+  const discard = photoUrl === oldMember.photoUrl
+    ? undefined
+    : await promoteMemberPhoto(event, photoUrl, user.id, familyId)
+
   const [member] = await db
     .update(familyMembers)
     .set({
@@ -92,7 +101,7 @@ export default defineEventHandler(async (event) => {
       address: body.address || null,
       bio: body.bio || null,
       notesPrivate: body.notesPrivate || null,
-      photoUrl: body.photoUrl || null,
+      photoUrl,
       updatedBy: user.id,
       updatedAt: new Date()
     })
@@ -112,6 +121,7 @@ export default defineEventHandler(async (event) => {
     })
   }
 
+  await discardStagedMedia(discard)
   await logAction(event, {
     userId: user.id,
     familyId,

@@ -10,7 +10,7 @@ type ImagesBinding = {
   }
 }
 
-export async function compressImage(event: H3Event, data: Buffer, { maxDimension, quality }: ImageCompressionOptions) {
+export async function compressImage(event: H3Event, data: Buffer, { maxDimension, quality, animated = true }: ImageCompressionOptions) {
   const images = event.context.cloudflare?.env?.IMAGES as ImagesBinding | undefined
   if (!images) {
     throw createError({
@@ -38,7 +38,7 @@ export async function compressImage(event: H3Event, data: Buffer, { maxDimension
 
   const transformed = await images.input(input())
     .transform({ width: maxDimension, height: maxDimension, fit: 'scale-down' })
-    .output({ format: 'image/webp', quality, anim: true })
+    .output({ format: 'image/webp', quality, anim: animated })
 
   const response = transformed.response()
   if (!response.ok || response.headers.get('content-type') !== 'image/webp') {

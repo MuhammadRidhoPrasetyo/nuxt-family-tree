@@ -85,7 +85,7 @@ function validateUploadedFile(
 export async function prepareUploadedFile(
   event: H3Event,
   file: { filename?: string, type?: string, data: Buffer },
-  options: FileValidationOptions & { image: ImageCompressionOptions }
+  options: FileValidationOptions & { image: ImageCompressionOptions, requireWebP?: boolean }
 ) {
   const { extension, mimeType } = validateUploadedFile(file, options)
   const original = { extension, mimeType, data: file.data }
@@ -104,7 +104,7 @@ export async function prepareUploadedFile(
     })
   }
 
-  return compressed.length < original.data.length
+  return options.requireWebP || compressed.length < original.data.length
     ? { extension: '.webp', mimeType: 'image/webp', data: compressed }
     : original
 }

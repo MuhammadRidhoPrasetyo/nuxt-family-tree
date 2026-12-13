@@ -3,32 +3,103 @@ import { VueFlow, Handle, Position } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
+import type { InternalApi } from 'nitropack'
 import FamilyTreeNode from '~/components/family-tree/FamilyTreeNode.vue'
 
-definePageMeta({ layout: false })
+type SharedTree = Exclude<InternalApi['/api/public/families/:token']['get'], void>
+
+definePageMeta({ layout: false, key: route => route.path })
 const route = useRoute()
-const { data, error, refresh } = await useFetch(`/api/public/families/${route.params.token}`)
+const endpoint = `/api/public/families/${route.params.token}`
+const { data, error } = await useFetch<SharedTree>(endpoint)
 useSeoMeta({ title: () => data.value?.family.name || 'Silsilah Keluarga', robots: 'noindex, nofollow' })
 useHead({ meta: [{ name: 'referrer', content: 'no-referrer' }] })
+if (import.meta.server) useResponseHeader('cache-control').value = 'no-store'
 const expired = ref(false)
-const checkExpiry = () => {
-  if (data.value?.expiresAt && Date.now() >= new Date(data.value.expiresAt).getTime()) expired.value = true
+const unavailable = ref(false)
+let pollTimer: ReturnType<typeof setTimeout> | undefined
+let expiryTimer: ReturnType<typeof setTimeout> | undefined
+let request: AbortController | undefined
+let mounted = false
+
+const scheduleExpiry = () => {
+  clearTimeout(expiryTimer)
+  if (!data.value?.expiresAt) return
+  const remaining = new Date(data.value.expiresAt).getTime() - Date.now()
+  if (remaining <= 0) {
+    expired.value = true
+    clearTimeout(pollTimer)
+    request?.abort()
+  } else if (remaining <= 2_147_483_647) {
+    expiryTimer = setTimeout(scheduleExpiry, remaining)
+  }
 }
-let timer: ReturnType<typeof setInterval> | undefined
-let expiryTimer: ReturnType<typeof setInterval> | undefined
+
+const canPoll = () => mounted && !document.hidden && !error.value && !expired.value && !unavailable.value
+
+const poll = async () => {
+  clearTimeout(pollTimer)
+  if (!canPoll() || request) return
+
+  const controller = new AbortController()
+  request = controller
+  const version = data.value?.treeVersion
+  try {
+    const response = await $fetch.raw<SharedTree>(endpoint, {
+      headers: version === undefined ? {} : { 'if-none-match': `W/"${version}"` },
+      signal: controller.signal,
+      ignoreResponseError: true,
+      retry: 0
+    })
+    if (controller.signal.aborted) return
+    if (response.status === 404 || response.status === 410) {
+      unavailable.value = true
+      data.value = undefined
+    } else if (response.status === 200 && response._data) {
+      data.value = response._data
+      scheduleExpiry()
+    }
+  } catch {
+    // Retry transient network failures on the next poll.
+  } finally {
+    if (request === controller) {
+      request = undefined
+      if (canPoll()) pollTimer = setTimeout(poll, 30_000)
+    }
+  }
+}
+
+const onVisibilityChange = () => {
+  clearTimeout(pollTimer)
+  if (document.hidden) {
+    request?.abort()
+    request = undefined
+    return
+  }
+  scheduleExpiry()
+  void poll()
+}
+
 onMounted(() => {
-  checkExpiry()
-  expiryTimer = setInterval(checkExpiry, 1000)
-  timer = setInterval(async () => { checkExpiry(); await refresh() }, 30000)
+  mounted = true
+  scheduleExpiry()
+  if (canPoll()) pollTimer = setTimeout(poll, 30_000)
+  document.addEventListener('visibilitychange', onVisibilityChange)
 })
-onBeforeUnmount(() => { clearInterval(timer); clearInterval(expiryTimer) })
+onBeforeUnmount(() => {
+  mounted = false
+  clearTimeout(pollTimer)
+  clearTimeout(expiryTimer)
+  request?.abort()
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
 const layout = computed(() => buildFamilyTreeLayout(data.value?.members || [], data.value?.relations || [], data.value?.marriages || [],
   () => ({ nodeViewMode: 'CLASSIC_CARD', settings: {} }), () => 'Anggota Keluarga'))
 </script>
 
 <template>
   <main class="h-dvh w-screen bg-default relative">
-    <div v-if="error || expired" class="h-full flex flex-col items-center justify-center gap-3 p-6 text-center">
+    <div v-if="error || expired || unavailable" class="h-full flex flex-col items-center justify-center gap-3 p-6 text-center">
       <UIcon name="i-lucide-link-2-off" class="size-10 text-muted" />
       <h1 class="text-xl font-semibold">Tautan tidak tersedia</h1>
       <p class="text-muted">Tautan tidak ditemukan, telah kedaluwarsa, atau telah dicabut. Minta tautan baru kepada pemilik keluarga.</p>

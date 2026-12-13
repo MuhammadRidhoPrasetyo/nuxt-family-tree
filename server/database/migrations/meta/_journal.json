@@ -43,6 +43,13 @@
       "when": 1797141492061,
       "tag": "0005_absent_bedlam",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797147977438,
+      "tag": "0006_family_tree_revision",
+      "breakpoints": true
     }
   ]
 }

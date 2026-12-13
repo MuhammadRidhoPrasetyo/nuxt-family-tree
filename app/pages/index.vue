@@ -46,7 +46,7 @@ const steps = [
   <div class="landing-page">
     <nav class="site-nav">
       <ULink to="/" class="brand-lockup">
-        <img src="/logo/screen.png" alt="Keluarga Kita Logo" class="brand-logo">
+        <img src="/logo/screen.webp" alt="Keluarga Kita Logo" class="brand-logo">
         <span class="brand-word">Family Tree</span>
       </ULink>
 
@@ -168,7 +168,7 @@ const steps = [
     <footer class="site-footer">
       <div>
         <div class="footer-brand">
-          <img src="/logo/screen.png" alt="Logo" class="footer-logo">
+          <img src="/logo/screen.webp" alt="Logo" loading="lazy" class="footer-logo">
           <span>Family Tree</span>
         </div>
         <p>Melestarikan akar untuk menumbuhkan masa depan.</p>
