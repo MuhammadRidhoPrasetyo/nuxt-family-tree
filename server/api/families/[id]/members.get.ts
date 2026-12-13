@@ -79,19 +79,28 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const [family] = await db
+  const [context] = await db
     .select({
-      id: families.id,
-      ownerUserId: families.ownerUserId
+      family: {
+        id: families.id,
+        name: families.name,
+        slug: families.slug,
+        visibility: families.visibility,
+        ownerUserId: families.ownerUserId
+      },
+      role: familyUserRoles.role,
+      privacy: privacySettings
     })
     .from(families)
+    .leftJoin(familyUserRoles, and(eq(familyUserRoles.familyId, families.id), eq(familyUserRoles.userId, user.id)))
+    .leftJoin(privacySettings, eq(privacySettings.familyId, families.id))
     .where(and(
       eq(families.id, familyId),
       isNull(families.deletedAt)
     ))
     .limit(1)
 
-  if (!family) {
+  if (!context) {
     throw createError({
       statusCode: 404,
       statusMessage: 'Not Found',
@@ -99,17 +108,10 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  // Check user permissions in familyUserRoles, but always allow the owner.
-  let [userRole] = await db
-    .select()
-    .from(familyUserRoles)
-    .where(and(
-      eq(familyUserRoles.familyId, familyId),
-      eq(familyUserRoles.userId, user.id)
-    ))
-    .limit(1)
+  const { family } = context
+  let role = context.role
 
-  if (!userRole && family.ownerUserId === user.id) {
+  if (!role && family.ownerUserId === user.id) {
     await db
       .insert(familyUserRoles)
       .values({
@@ -120,7 +122,7 @@ export default defineEventHandler(async (event) => {
       .onConflictDoNothing()
 
     const [ownerRole] = await db
-      .select()
+      .select({ role: familyUserRoles.role })
       .from(familyUserRoles)
       .where(and(
         eq(familyUserRoles.familyId, familyId),
@@ -128,16 +130,10 @@ export default defineEventHandler(async (event) => {
       ))
       .limit(1)
 
-    userRole = ownerRole || {
-      id: '',
-      familyId,
-      userId: user.id,
-      role: 'OWNER' as const,
-      createdAt: new Date()
-    }
+    role = ownerRole?.role ?? 'OWNER'
   }
 
-  if (!userRole) {
+  if (!role) {
     throw createError({
       statusCode: 403,
       statusMessage: 'Forbidden',
@@ -145,14 +141,7 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  // Fetch privacy settings
-  const existingSettings = await db
-    .select()
-    .from(privacySettings)
-    .where(eq(privacySettings.familyId, familyId))
-    .limit(1)
-
-  let privacy = existingSettings[0]
+  let privacy = context.privacy ?? undefined
 
   if (!privacy && !treeOnly) {
     await db
@@ -225,7 +214,7 @@ export default defineEventHandler(async (event) => {
     )
 
   // Enforce privacy settings for VIEWER role
-  if (userRole.role === 'VIEWER') {
+  if (role === 'VIEWER') {
     members = members.map(member => visibleFamilyMember(member, privacy)).filter(member => member !== null)
   }
 
@@ -259,6 +248,7 @@ export default defineEventHandler(async (event) => {
   }
 
   return {
+    ...(treeOnly ? { family } : {}),
     members,
     relations,
     marriages: marriageList,

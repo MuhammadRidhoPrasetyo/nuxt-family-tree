@@ -20,7 +20,7 @@ type Family = {
 const toast = useToast()
 const deletingId = ref<string | null>(null)
 
-const { data, pending, refresh } = await useFetch<{ families: Family[] }>('/api/families', {
+const { data, pending, error, refresh } = await useLazyFetch<{ families: Family[] }>('/api/families', {
   credentials: 'include',
   default: () => ({ families: [] })
 })
@@ -74,6 +74,11 @@ const deleteFamily = async (family: Family) => {
     <UCard>
       <div v-if="pending" class="space-y-3">
         <USkeleton v-for="item in 3" :key="item" class="h-20 w-full" />
+      </div>
+
+      <div v-else-if="error" class="flex min-h-64 flex-col items-center justify-center gap-3 text-center" role="alert">
+        <p class="text-sm text-muted">Daftar keluarga gagal dimuat.</p>
+        <UButton color="neutral" variant="outline" @click="refresh()">Coba Lagi</UButton>
       </div>
 
       <div v-else-if="!data.families.length" class="flex min-h-64 flex-col items-center justify-center text-center">

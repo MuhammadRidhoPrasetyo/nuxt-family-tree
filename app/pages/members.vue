@@ -6,7 +6,7 @@ definePageMeta({
 
 useSeoMeta({ title: 'Anggota Keluarga' })
 
-const { data, pending, error, refresh } = await useFetch('/api/members')
+const { data, pending, error, refresh } = await useLazyFetch('/api/members')
 const members = computed(() => data.value?.members ?? [])
 
 const dateFormatter = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long', timeZone: 'UTC' })

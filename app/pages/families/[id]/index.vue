@@ -17,7 +17,6 @@ type Family = {
   id: string
   name: string
   slug: string
-  description: string | null
   visibility: 'PRIVATE' | 'INVITE_ONLY' | 'PUBLIC'
   ownerUserId: string
 }
@@ -45,8 +44,9 @@ const defaultTreePreferences: TreePreferences = {
   colorByGender: true
 }
 
-const { data, error } = await useFetch<{ family: Family }>(`/api/families/${route.params.id}`, {
-  credentials: 'include'
+const { data: treeData, error, refresh: refreshTree } = await useFetch<any>(`/api/families/${route.params.id}/members`, {
+  credentials: 'include',
+  query: { view: 'tree' }
 })
 
 if (error.value) {
@@ -56,18 +56,10 @@ if (error.value) {
   })
 }
 
-useSeoMeta({
-  title: () => {
-    const familyName = data.value?.family.name
-    return familyName ? `Visualisasi ${familyName}` : 'Visualisasi Silsilah'
-  }
-})
+const family = computed<Family | undefined>(() => treeData.value?.family)
 
-// Fetch family members & relations
-const { data: treeData, refresh: refreshTree } = await useFetch<any>(`/api/families/${route.params.id}/members`, {
-  credentials: 'include',
-  query: { view: 'tree' },
-  default: () => ({ members: [], relations: [], marriages: [], preferences: defaultTreePreferences, nodePreferences: [] })
+useSeoMeta({
+  title: () => family.value ? `Visualisasi ${family.value.name}` : 'Visualisasi Silsilah'
 })
 
 // Visual nodes & edges
@@ -760,7 +752,7 @@ const exportTreeAsPng = async () => {
     ctx.fillStyle = '#0f172a'
     ctx.font = '700 26px Inter, Arial, sans-serif'
     ctx.textAlign = 'left'
-    ctx.fillText(data.value?.family.name || 'Family Tree', 36, 52)
+    ctx.fillText(family.value?.name || 'Family Tree', 36, 52)
     ctx.fillStyle = '#64748b'
     ctx.font = '13px Inter, Arial, sans-serif'
     ctx.fillText(`Exported from Keluarga Kita • ${new Date().toLocaleDateString('id-ID')}`, 36, 76)
@@ -776,7 +768,7 @@ const exportTreeAsPng = async () => {
 
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
-    const safeName = (data.value?.family.slug || data.value?.family.name || 'family-tree')
+    const safeName = (family.value?.slug || family.value?.name || 'family-tree')
       .toString()
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
@@ -844,8 +836,8 @@ const formatLogMessage = (log: any) => {
 // Invitations (Kolaborasi)
 const currentUser = useCurrentUser()
 const isOwnerOrAdmin = computed(() => {
-  if (!data.value?.family || !currentUser.value) return false
-  return data.value.family.ownerUserId === currentUser.value.id
+  if (!family.value || !currentUser.value) return false
+  return family.value.ownerUserId === currentUser.value.id
 })
 
 const isInvitationModalOpen = ref(false)
@@ -1216,10 +1208,10 @@ const submitRelation = async () => {
           </NuxtLink>
         </div>
         <h1 class="text-2xl font-semibold text-highlighted mt-1">
-          Visualisasi: {{ data?.family.name }}
+          Visualisasi: {{ family?.name }}
         </h1>
         <p class="text-xs text-muted">
-          /{{ data?.family.slug }} &bull; Visibilitas: {{ data?.family.visibility }}
+          /{{ family?.slug }} &bull; Visibilitas: {{ family?.visibility }}
         </p>
       </div>
 
@@ -1244,7 +1236,7 @@ const submitRelation = async () => {
         <UButton v-if="isOwnerOrAdmin" icon="i-lucide-share-2" color="neutral" variant="outline" @click="openInvitationModal">
           Undangan
         </UButton>
-        <UButton :to="`/families/${data?.family.id}/settings`" icon="i-lucide-settings" color="neutral" variant="outline">
+        <UButton :to="`/families/${route.params.id}/settings`" icon="i-lucide-settings" color="neutral" variant="outline">
           Pengaturan
         </UButton>
       </div>
