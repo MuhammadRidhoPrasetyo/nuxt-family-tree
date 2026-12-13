@@ -28,7 +28,7 @@ const toast = useToast()
 const selectedRoleId = ref<string>()
 const updatingId = ref<string | null>(null)
 
-const { data, pending, error, refresh } = await useFetch<{
+const { data, pending, error, refresh } = await useLazyFetch<{
   roles: Role[]
   permissions: Permission[]
   mappings: Mapping[]

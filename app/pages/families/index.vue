@@ -237,7 +237,7 @@ const deleteFamily = async (family: Family) => {
           }"
         >
           <template #header>
-            <div class="flex items-start justify-between gap-3">
+            <div class="flex items-start gap-3.5">
               <div
                 class="flex size-10 shrink-0 items-center justify-center rounded-xl ring-1"
                 :class="family.isShared ? 'bg-info/10 text-info ring-info/20' : 'bg-primary/10 text-primary ring-primary/20'"
@@ -245,42 +245,42 @@ const deleteFamily = async (family: Family) => {
               >
                 <UIcon name="i-lucide-git-fork" class="size-5" />
               </div>
-              <div class="flex flex-wrap justify-end gap-1.5">
-                <UBadge
-                  :icon="visibilityMeta[family.visibility].icon"
-                  :color="visibilityMeta[family.visibility].color"
-                  variant="subtle"
-                  size="sm"
-                >
-                  {{ visibilityMeta[family.visibility].label }}
-                </UBadge>
-                <UBadge
-                  :icon="family.isShared ? 'i-lucide-share-2' : roleMeta[family.role].icon"
-                  :color="roleMeta[family.role].color"
-                  variant="subtle"
-                  size="sm"
-                >
-                  {{ family.isShared ? `Dibagikan · ${roleMeta[family.role].label}` : roleMeta[family.role].label }}
-                </UBadge>
+              <div class="min-w-0 flex-1">
+                <h2 class="text-base font-semibold leading-snug wrap-anywhere text-highlighted transition-colors group-hover:text-primary sm:text-lg">
+                  {{ family.name }}
+                </h2>
+                <p class="mt-1 inline-flex max-w-full items-center gap-1.5 font-mono text-xs text-muted">
+                  <UIcon name="i-lucide-link" class="size-3.5 shrink-0" aria-hidden="true" />
+                  <span class="truncate">/{{ family.slug }}</span>
+                </p>
+                <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <UBadge
+                    :icon="visibilityMeta[family.visibility].icon"
+                    :color="visibilityMeta[family.visibility].color"
+                    variant="subtle"
+                    size="sm"
+                  >
+                    {{ visibilityMeta[family.visibility].label }}
+                  </UBadge>
+                  <UBadge
+                    :icon="family.isShared ? 'i-lucide-share-2' : roleMeta[family.role].icon"
+                    :color="roleMeta[family.role].color"
+                    variant="subtle"
+                    size="sm"
+                  >
+                    {{ family.isShared ? `Dibagikan · ${roleMeta[family.role].label}` : roleMeta[family.role].label }}
+                  </UBadge>
+                </div>
               </div>
             </div>
           </template>
 
-          <div>
-            <h2 class="text-lg font-semibold leading-snug wrap-anywhere text-highlighted transition-colors group-hover:text-primary">
-              {{ family.name }}
-            </h2>
-            <p class="mt-1 inline-flex max-w-full items-center gap-1.5 font-mono text-xs text-muted">
-              <UIcon name="i-lucide-link" class="size-3.5 shrink-0" aria-hidden="true" />
-              <span class="truncate">/{{ family.slug }}</span>
-            </p>
-            <p v-if="family.description" class="mt-3 line-clamp-2 text-sm leading-relaxed wrap-anywhere text-toned">
-              {{ family.description }}
-            </p>
-            <p v-else class="mt-3 text-sm italic text-muted/75">
-              Belum ada deskripsi silsilah keluarga.
-            </p>
-          </div>
+          <p v-if="family.description" class="line-clamp-2 text-sm leading-relaxed wrap-anywhere text-toned">
+            {{ family.description }}
+          </p>
+          <p v-else class="text-sm italic text-muted/75">
+            Belum ada deskripsi silsilah keluarga.
+          </p>
 
           <dl class="mt-auto grid grid-cols-2 gap-2.5 rounded-lg border border-default/70 bg-elevated/50 p-3 text-xs">
             <div class="flex items-center gap-2.5">

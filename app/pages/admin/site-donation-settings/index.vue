@@ -74,7 +74,7 @@ const updateType = (value: unknown) => {
   form.value.type = normalized === 'QRIS' ? 'QRIS' : 'BANK_TRANSFER'
 }
 
-const { data, pending, error, refresh } = await useFetch<{ settings: SiteDonationSetting[] }>('/api/admin/site-donation-settings', {
+const { data, pending, error, refresh } = await useLazyFetch<{ settings: SiteDonationSetting[] }>('/api/admin/site-donation-settings', {
   credentials: 'include',
   default: () => ({ settings: [] })
 })

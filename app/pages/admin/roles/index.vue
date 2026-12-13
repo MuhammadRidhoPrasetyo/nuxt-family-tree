@@ -23,7 +23,7 @@ const form = reactive({
   description: ''
 })
 
-const { data, pending, error, refresh } = await useFetch<{ roles: Role[] }>('/api/admin/roles', {
+const { data, pending, error, refresh } = await useLazyFetch<{ roles: Role[] }>('/api/admin/roles', {
   credentials: 'include',
   default: () => ({ roles: [] })
 })

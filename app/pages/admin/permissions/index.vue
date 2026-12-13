@@ -23,7 +23,7 @@ const form = reactive({
   description: ''
 })
 
-const { data, pending, error, refresh } = await useFetch<{ permissions: Permission[] }>('/api/admin/permissions', {
+const { data, pending, error, refresh } = await useLazyFetch<{ permissions: Permission[] }>('/api/admin/permissions', {
   credentials: 'include',
   default: () => ({ permissions: [] })
 })

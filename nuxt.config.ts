@@ -24,6 +24,7 @@ export default defineNuxtConfig({
       deployConfig: true,
       nodeCompat: true,
       wrangler: {
+        keep_vars: true,
         images: { binding: 'IMAGES' },
         r2_buckets: [
           { binding: 'FAMILY_MEDIA', bucket_name: process.env.FAMILY_MEDIA_BUCKET || 'family-tree-media' }

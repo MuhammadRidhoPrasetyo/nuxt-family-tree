@@ -22,7 +22,7 @@ type Role = {
 const toast = useToast()
 const updatingId = ref<string | null>(null)
 
-const { data, pending, error, refresh } = await useFetch<{ users: UserWithRole[], roles: Role[] }>('/api/admin/user-roles', {
+const { data, pending, error, refresh } = await useLazyFetch<{ users: UserWithRole[], roles: Role[] }>('/api/admin/user-roles', {
   credentials: 'include',
   default: () => ({ users: [], roles: [] })
 })

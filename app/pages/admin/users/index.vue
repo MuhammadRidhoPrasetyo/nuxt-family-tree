@@ -20,7 +20,7 @@ type User = {
   createdAt: string
 }
 
-const { data, pending, error, refresh } = await useFetch<{ users: User[] }>('/api/admin/users', {
+const { data, pending, error, refresh } = await useLazyFetch<{ users: User[] }>('/api/admin/users', {
   credentials: 'include',
   default: () => ({ users: [] })
 })
