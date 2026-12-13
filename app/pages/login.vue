@@ -30,10 +30,13 @@ const login = async () => {
       return
     }
 
-    const { data } = await useFetch<{ user: CurrentUser | null }>('/api/me', {
-      credentials: 'include'
+    const { user } = await $fetch<{ user: CurrentUser | null }>('/api/me', {
+      credentials: 'include',
+      cache: 'no-store'
     })
-    currentUser.value = data.value?.user ?? null
+    currentUser.value = user
+
+    if (!user) throw new Error('Sesi login belum terbentuk. Periksa konfigurasi domain aplikasi.')
 
     await navigateTo(currentUser.value?.role === 'ADMIN' ? '/admin' : '/dashboard')
   } catch (error: any) {

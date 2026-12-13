@@ -1,9 +1,10 @@
 import { eq } from 'drizzle-orm'
 import { user } from '../database/schema'
-import { auth } from '../utils/auth'
+import { getAuth } from '../utils/auth'
 import { db } from '../utils/db'
 
 export default defineEventHandler(async (event) => {
+  setHeader(event, 'cache-control', 'private, no-store')
   const headers = new Headers()
 
   for (const [key, value] of Object.entries(event.node.req.headers)) {
@@ -16,7 +17,7 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const session = await auth.api.getSession({
+  const session = await getAuth(event).api.getSession({
     headers
   })
 

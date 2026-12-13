@@ -42,15 +42,15 @@ const form = reactive({
   proofFileUrl: ''
 })
 
-const { data, pending, refresh } = await useFetch<{ methods: DonationMethod[], donations: PaidDonation[] }>('/api/donations', {
+const { data, pending, error, refresh } = await useLazyFetch<{ methods: DonationMethod[], donations: PaidDonation[] }>('/api/donations', {
   credentials: 'include',
   default: () => ({ methods: [], donations: [] })
 })
 
 watchEffect(() => {
-  const firstMethod = data.value.methods[0]
-  if (firstMethod && !form.paymentMethodId) {
-    form.paymentMethodId = firstMethod.id
+  const methods = data.value.methods
+  if (!methods.some(method => method.id === form.paymentMethodId)) {
+    form.paymentMethodId = methods[0]?.id ?? ''
   }
 })
 
@@ -149,100 +149,71 @@ const submitDonation = async () => {
 
 <template>
   <div class="space-y-6">
-    <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+    <header class="flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-semibold text-highlighted">
-          Donasi
-        </h1>
-        <p class="text-sm text-muted">
-          Dukung operasional website ini agar tetap gratis digunakan semua orang.
-        </p>
+        <h1 class="text-3xl font-semibold tracking-tight text-highlighted">Donasi</h1>
+        <p class="mt-1 text-sm text-muted">Dukung operasional Family Tree agar tetap gratis digunakan.</p>
       </div>
-      <UCard class="lg:min-w-64">
-        <div class="flex items-center gap-3">
-          <UIcon name="i-lucide-heart-handshake" class="size-8 text-primary" />
-          <div>
-            <p class="text-xs text-muted">Total Donasi Terverifikasi</p>
-            <p class="text-xl font-semibold text-highlighted">{{ formatCurrency(totalDonations) }}</p>
-          </div>
+      <dl v-if="!pending && !error" class="flex items-center gap-3 rounded-lg bg-elevated/60 px-4 py-3">
+        <UIcon name="i-lucide-heart-handshake" class="size-6 shrink-0 text-muted" />
+        <div>
+          <dt class="text-sm text-muted">Total donasi terverifikasi</dt>
+          <dd class="text-xl font-semibold tabular-nums text-highlighted">{{ formatCurrency(totalDonations) }}</dd>
         </div>
-      </UCard>
-    </div>
+      </dl>
+    </header>
 
-    <div v-if="pending" class="grid gap-6 lg:grid-cols-[1fr_420px]">
+    <div v-if="pending" class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(19rem,24rem)]" role="status">
+      <span class="sr-only">Memuat metode dan riwayat donasi</span>
       <USkeleton class="h-80 w-full" />
       <USkeleton class="h-80 w-full" />
     </div>
 
-    <div v-else class="grid gap-6 lg:grid-cols-[1fr_420px]">
-      <div class="space-y-6">
-        <UCard>
-          <template #header>
-            <h2 class="font-semibold text-highlighted">Metode Donasi Aktif</h2>
-          </template>
+    <UEmpty
+      v-else-if="error"
+      role="alert"
+      icon="i-lucide-circle-alert"
+      title="Gagal memuat data donasi"
+      :actions="[{ label: 'Coba lagi', color: 'neutral', variant: 'outline', onClick: () => refresh() }]"
+    />
 
-          <div v-if="!data.methods.length" class="flex min-h-40 flex-col items-center justify-center text-center">
-            <UIcon name="i-lucide-wallet" class="mb-3 size-10 text-muted" />
-            <p class="text-sm text-muted">Belum ada metode donasi aktif.</p>
-          </div>
-
-          <div v-else class="grid gap-4 md:grid-cols-2">
+    <div v-else class="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(19rem,24rem)] xl:grid-rows-[auto_1fr]">
+      <section aria-labelledby="donation-methods-heading">
+        <h2 id="donation-methods-heading" class="mb-3 text-lg font-semibold text-highlighted">Metode Donasi</h2>
+        <PaginatedCards
+          :items="data.methods"
+          label="metode donasi"
+          :page-size="4"
+          empty-icon="i-lucide-wallet"
+          empty-title="Belum ada metode aktif"
+          empty-description="Konfirmasi donasi tersedia setelah metode pembayaran diaktifkan."
+        >
+          <template #item="{ item: method }">
             <button
-              v-for="method in data.methods"
-              :key="method.id"
               type="button"
-              class="rounded-xl border p-4 text-left transition hover:bg-elevated/50"
-              :class="form.paymentMethodId === method.id ? 'border-primary ring-1 ring-primary' : 'border-default'"
+              :aria-pressed="form.paymentMethodId === method.id"
+              class="h-full w-full rounded-lg border border-default p-4 text-left transition-colors hover:bg-elevated/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary aria-pressed:border-primary aria-pressed:bg-elevated/60 sm:p-5"
               @click="form.paymentMethodId = method.id"
             >
-              <div class="flex items-center justify-between gap-3">
-                <div>
-                  <p class="font-semibold text-highlighted">{{ method.providerName || method.type }}</p>
-                  <p class="text-xs text-muted">{{ method.type === 'QRIS' ? 'QRIS' : 'Transfer Bank' }}</p>
-                </div>
-                <UIcon :name="method.type === 'QRIS' ? 'i-lucide-qr-code' : 'i-lucide-landmark'" class="size-6 text-primary" />
-              </div>
-
-              <div class="mt-4 space-y-1 text-sm text-muted">
-                <p v-if="method.accountName">Atas nama: {{ method.accountName }}</p>
-                <p v-if="method.accountNumber" class="font-semibold text-highlighted">{{ method.accountNumber }}</p>
-                <p v-if="method.instructions" class="line-clamp-2">{{ method.instructions }}</p>
-              </div>
+              <span class="flex items-start gap-3">
+                <UIcon :name="method.type === 'QRIS' ? 'i-lucide-qr-code' : 'i-lucide-landmark'" class="mt-0.5 size-5 shrink-0 text-muted" />
+                <span class="min-w-0 flex-1">
+                  <span class="block font-semibold leading-tight wrap-anywhere text-highlighted">{{ method.providerName || (method.type === 'QRIS' ? 'QRIS' : 'Transfer Bank') }}</span>
+                  <span v-if="method.providerName" class="mt-1 block text-sm text-muted">{{ method.type === 'QRIS' ? 'QRIS' : 'Transfer Bank' }}</span>
+                </span>
+                <UIcon v-if="form.paymentMethodId === method.id" name="i-lucide-check" class="size-5 shrink-0 text-highlighted" />
+              </span>
+              <span v-if="method.accountName || method.accountNumber || method.instructions" class="mt-3 block space-y-1 text-sm wrap-anywhere text-muted">
+                <span v-if="method.accountName" class="block">{{ method.accountName }}</span>
+                <span v-if="method.accountNumber" class="block font-semibold tabular-nums text-highlighted">{{ method.accountNumber }}</span>
+                <span v-if="method.instructions" class="line-clamp-2">{{ method.instructions }}</span>
+              </span>
             </button>
-          </div>
-        </UCard>
-
-        <UCard>
-          <template #header>
-            <h2 class="font-semibold text-highlighted">Donatur Terverifikasi</h2>
           </template>
+        </PaginatedCards>
+      </section>
 
-          <div v-if="!data.donations.length" class="flex min-h-40 flex-col items-center justify-center text-center">
-            <UIcon name="i-lucide-users" class="mb-3 size-10 text-muted" />
-            <p class="text-sm text-muted">Belum ada donasi terverifikasi.</p>
-          </div>
-
-          <div v-else class="divide-y divide-default">
-            <div
-              v-for="donation in data.donations"
-              :key="donation.id"
-              class="flex items-center justify-between gap-4 py-3 first:pt-0 last:pb-0"
-            >
-              <div class="min-w-0">
-                <p class="font-medium text-highlighted truncate">
-                  {{ donation.isAnonymous ? 'Anonim' : donation.donorName }}
-                </p>
-                <p class="text-xs text-muted">{{ formatDate(donation.paidAt || donation.createdAt) }}</p>
-              </div>
-              <p class="font-semibold text-primary shrink-0">
-                {{ formatCurrency(donation.amount, donation.currency) }}
-              </p>
-            </div>
-          </div>
-        </UCard>
-      </div>
-
-      <UCard>
+      <UCard class="xl:col-start-2 xl:row-span-2 xl:row-start-1">
         <template #header>
           <h2 class="font-semibold text-highlighted">Konfirmasi Donasi</h2>
         </template>
@@ -253,8 +224,8 @@ const submitDonation = async () => {
           </UFormField>
 
           <div v-if="selectedMethod" class="rounded-xl border border-default bg-elevated/30 p-4 text-sm">
-            <div class="flex items-start justify-between gap-3">
-              <div>
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div class="min-w-0 wrap-anywhere">
                 <p class="font-semibold text-highlighted">{{ selectedMethod.providerName || selectedMethod.type }}</p>
                 <p v-if="selectedMethod.accountName" class="text-muted">Atas nama: {{ selectedMethod.accountName }}</p>
                 <p v-if="selectedMethod.accountNumber" class="text-highlighted font-semibold">{{ selectedMethod.accountNumber }}</p>
@@ -262,8 +233,10 @@ const submitDonation = async () => {
               <img
                 v-if="selectedMethod.qrImageUrl"
                 :src="selectedMethod.qrImageUrl"
-                alt="QRIS"
-                class="size-24 rounded-lg border border-default object-cover"
+                alt="Kode QRIS donasi"
+                width="112"
+                height="112"
+                class="size-28 rounded-lg border border-default bg-white object-contain"
               >
             </div>
             <p v-if="selectedMethod.instructions" class="mt-3 whitespace-pre-line text-muted">
@@ -305,6 +278,27 @@ const submitDonation = async () => {
           </UButton>
         </form>
       </UCard>
+
+      <section aria-labelledby="verified-donations-heading">
+        <h2 id="verified-donations-heading" class="mb-3 text-lg font-semibold text-highlighted">Donasi Terverifikasi</h2>
+        <PaginatedCards
+          :items="data.donations"
+          label="donasi"
+          empty-icon="i-lucide-heart-handshake"
+          empty-title="Belum ada donasi terverifikasi"
+          empty-description="Donasi tampil di sini setelah bukti transfer diverifikasi."
+        >
+          <template #item="{ item: donation }">
+            <UCard as="article" class="h-full" :ui="{ body: 'space-y-3 sm:p-5' }">
+              <p class="text-xl font-semibold tracking-tight wrap-anywhere tabular-nums text-highlighted">{{ formatCurrency(donation.amount, donation.currency) }}</p>
+              <div>
+                <h3 class="text-sm font-medium wrap-anywhere text-highlighted">{{ donation.isAnonymous ? 'Anonim' : donation.donorName }}</h3>
+                <time :datetime="donation.paidAt || donation.createdAt" class="text-sm text-muted">{{ formatDate(donation.paidAt || donation.createdAt) }}</time>
+              </div>
+            </UCard>
+          </template>
+        </PaginatedCards>
+      </section>
     </div>
   </div>
 </template>

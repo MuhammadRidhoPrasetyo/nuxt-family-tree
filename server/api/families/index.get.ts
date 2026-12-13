@@ -1,6 +1,6 @@
-import { and, desc, eq, isNull, or } from 'drizzle-orm'
+import { and, desc, eq, isNull, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { families, familyUserRoles } from '../../database/schema'
+import { families, familyMembers, familyUserRoles, privacySettings } from '../../database/schema'
 import { db } from '../../utils/db'
 import { requireCurrentUser } from '../../utils/session'
 
@@ -12,11 +12,14 @@ const FamilySchema = z.object({
   visibility: z.enum(['PRIVATE', 'INVITE_ONLY', 'PUBLIC']),
   createdAt: z.date(),
   updatedAt: z.date(),
-  isShared: z.boolean()
+  isShared: z.boolean(),
+  role: z.enum(['OWNER', 'ADMIN', 'EDITOR', 'VIEWER']),
+  memberCount: z.number().int().nonnegative()
 })
 
 export default defineEventHandler(async (event) => {
   const user = await requireCurrentUser(event)
+  const canSeeLiving = sql`${families.ownerUserId} = ${user.id} OR ${familyUserRoles.role} IS DISTINCT FROM 'VIEWER' OR ${privacySettings.showLivingPeople} IS TRUE`
 
   const rows = await db
     .select({
@@ -27,10 +30,19 @@ export default defineEventHandler(async (event) => {
       visibility: families.visibility,
       createdAt: families.createdAt,
       updatedAt: families.updatedAt,
-      ownerUserId: families.ownerUserId
+      ownerUserId: families.ownerUserId,
+      userRole: familyUserRoles.role,
+      memberCount: sql<number>`(
+        SELECT count(*)::int
+        FROM ${familyMembers}
+        WHERE ${familyMembers.familyId} = ${families.id}
+          AND ${familyMembers.deletedAt} IS NULL
+          AND (${familyMembers.isAlive} IS FALSE OR ${canSeeLiving})
+      )`
     })
     .from(families)
-    .leftJoin(familyUserRoles, eq(families.id, familyUserRoles.familyId))
+    .leftJoin(familyUserRoles, and(eq(families.id, familyUserRoles.familyId), eq(familyUserRoles.userId, user.id)))
+    .leftJoin(privacySettings, eq(privacySettings.familyId, families.id))
     .where(and(
       or(
         eq(families.ownerUserId, user.id),
@@ -40,17 +52,18 @@ export default defineEventHandler(async (event) => {
     ))
     .orderBy(desc(families.updatedAt))
 
-  // De-duplicate rows (since left join can return duplicate family entries if roles map multiple times, though UNIQUE constraint avoids this mostly)
-  const uniqueFamiliesMap = new Map<string, any>()
-  for (const row of rows) {
-    if (!uniqueFamiliesMap.has(row.id)) {
-      uniqueFamiliesMap.set(row.id, {
-        ...row,
-        isShared: row.ownerUserId !== user.id
-      })
-    }
-  }
-  const familiesList = Array.from(uniqueFamiliesMap.values())
+  const familiesList = rows.map(row => ({
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    description: row.description,
+    visibility: row.visibility,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    isShared: row.ownerUserId !== user.id,
+    role: row.ownerUserId === user.id ? 'OWNER' : (row.userRole ?? 'VIEWER'),
+    memberCount: Number(row.memberCount ?? 0)
+  }))
 
   return {
     families: z.array(FamilySchema).parse(familiesList)

@@ -4,7 +4,7 @@ definePageMeta({
   middleware: 'admin'
 })
 
-useSeoMeta({ title: 'Kelola Permissions' })
+useSeoMeta({ title: 'Izin' })
 
 type Permission = {
   id: string
@@ -15,6 +15,7 @@ type Permission = {
 
 const toast = useToast()
 const loading = ref(false)
+const createOpen = ref(false)
 const deletingId = ref<string | null>(null)
 
 const form = reactive({
@@ -22,7 +23,7 @@ const form = reactive({
   description: ''
 })
 
-const { data, pending, refresh } = await useFetch<{ permissions: Permission[] }>('/api/admin/permissions', {
+const { data, pending, error, refresh } = await useFetch<{ permissions: Permission[] }>('/api/admin/permissions', {
   credentials: 'include',
   default: () => ({ permissions: [] })
 })
@@ -40,6 +41,7 @@ const createPermission = async () => {
     toast.add({ title: 'Permission berhasil ditambahkan' })
     form.name = ''
     form.description = ''
+    createOpen.value = false
     await refresh()
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Gagal menambahkan permission.'
@@ -71,69 +73,59 @@ const deletePermission = async (id: string, name: string) => {
 
 <template>
   <div class="space-y-6">
-    <div>
-      <h1 class="text-2xl font-semibold text-highlighted">
-        Kelola Permissions
-      </h1>
-      <p class="text-sm text-muted">
-        Definisikan izin akses spesifik (misal: create:family, delete:member).
-      </p>
-    </div>
-
-    <div class="grid gap-6 lg:grid-cols-[360px_1fr]">
-      <!-- Form Input -->
-      <UCard>
-        <template #header>
-          <h2 class="font-semibold text-highlighted">
-            Tambah Permission Baru
-          </h2>
+    <header class="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 class="text-3xl font-semibold tracking-tight text-highlighted">Izin</h1>
+        <p class="mt-1 text-sm text-muted">Tentukan tindakan yang dapat diizinkan untuk suatu peran.</p>
+      </div>
+      <UModal v-model:open="createOpen" title="Tambah Izin" :close="!loading" :dismissible="!loading">
+        <UButton icon="i-lucide-plus" size="lg">Tambah Izin</UButton>
+        <template #body>
+          <form class="space-y-4" @submit.prevent="createPermission">
+            <UFormField label="Nama Izin" name="name" required>
+              <UInput v-model="form.name" placeholder="Contoh: create:family" required class="w-full" />
+            </UFormField>
+            <UFormField label="Deskripsi" name="description">
+              <UTextarea v-model="form.description" :rows="3" class="w-full" />
+            </UFormField>
+            <UButton type="submit" :loading="loading">Simpan Izin</UButton>
+          </form>
         </template>
-        <form class="space-y-4" @submit.prevent="createPermission">
-          <UFormField label="Nama Permission" name="name" required>
-            <UInput v-model="form.name" placeholder="Contoh: create:family, view:logs" required class="w-full" />
-          </UFormField>
+      </UModal>
+    </header>
 
-          <UFormField label="Deskripsi" name="description">
-            <UTextarea v-model="form.description" placeholder="Keterangan permission..." :rows="3" class="w-full" />
-          </UFormField>
-
-          <UButton type="submit" block :loading="loading" icon="i-lucide-plus">
-            Tambah Permission
-          </UButton>
-        </form>
-      </UCard>
-
-      <!-- List Data -->
-      <UCard>
-        <div v-if="pending" class="space-y-3">
-          <USkeleton v-for="item in 3" :key="item" class="h-16 w-full" />
-        </div>
-
-        <div v-else-if="!data.permissions.length" class="flex min-h-48 flex-col items-center justify-center text-center">
-          <UIcon name="i-lucide-key" class="mb-3 size-10 text-muted" />
-          <p class="text-sm text-muted">Belum ada permission terdaftar.</p>
-        </div>
-
-        <div v-else class="divide-y divide-default">
-          <div
-            v-for="permission in data.permissions"
-            :key="permission.id"
-            class="flex items-center justify-between py-3 first:pt-0 last:pb-0"
-          >
-            <div>
-              <h3 class="font-semibold text-highlighted">{{ permission.name }}</h3>
-              <p class="text-sm text-muted">{{ permission.description || '-' }}</p>
+    <PaginatedCards
+      :items="data.permissions"
+      label="izin"
+      grid-class="sm:grid-cols-2 2xl:grid-cols-3"
+      :pending="pending"
+      :error="!!error"
+      empty-icon="i-lucide-key"
+      empty-title="Belum ada izin"
+      empty-description="Tambahkan izin agar dapat diterapkan ke peran pengguna."
+      @retry="refresh()"
+    >
+      <template #item="{ item: permission }">
+        <UCard as="article" class="h-full" :ui="{ body: 'sm:p-5' }">
+          <div class="flex items-start gap-3">
+            <UIcon name="i-lucide-key" class="mt-1 size-5 shrink-0 text-muted" />
+            <div class="min-w-0 flex-1">
+              <h2 class="font-semibold wrap-anywhere text-highlighted">{{ permission.name }}</h2>
+              <p v-if="permission.description" class="mt-1 text-sm wrap-anywhere text-muted">{{ permission.description }}</p>
             </div>
             <UButton
               icon="i-lucide-trash-2"
               color="error"
               variant="ghost"
+              :aria-label="`Hapus izin ${permission.name}`"
+              :disabled="deletingId !== null"
               :loading="deletingId === permission.id"
+              class="-me-2 -mt-2 min-h-11 min-w-11 shrink-0 justify-center"
               @click="deletePermission(permission.id, permission.name)"
             />
           </div>
-        </div>
-      </UCard>
-    </div>
+        </UCard>
+      </template>
+    </PaginatedCards>
   </div>
 </template>

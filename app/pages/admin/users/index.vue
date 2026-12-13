@@ -7,7 +7,7 @@ definePageMeta({
   middleware: 'admin'
 })
 
-useSeoMeta({ title: 'Kelola Users' })
+useSeoMeta({ title: 'Pengguna' })
 
 type User = {
   id: string
@@ -20,7 +20,7 @@ type User = {
   createdAt: string
 }
 
-const { data, pending, refresh } = await useFetch<{ users: User[] }>('/api/admin/users', {
+const { data, pending, error, refresh } = await useFetch<{ users: User[] }>('/api/admin/users', {
   credentials: 'include',
   default: () => ({ users: [] })
 })
@@ -62,26 +62,22 @@ const createUser = async ({ data }: FormSubmitEvent<typeof form.value>) => {
 
 const searchQuery = ref('')
 const selectedRole = ref<string>('ALL')
+const searchTerm = computed(() => searchQuery.value.trim().toLowerCase())
+const hasFilters = computed(() => !!searchTerm.value || selectedRole.value !== 'ALL')
+const filterKey = computed(() => `${selectedRole.value}:${searchTerm.value}`)
 
 const roleFilterItems = [
-  { label: 'Semua Role', value: 'ALL' },
+  { label: 'Semua peran', value: 'ALL' },
   { label: 'User', value: 'USER' },
   { label: 'Admin', value: 'ADMIN' }
 ]
 
 const filteredUsers = computed(() => {
-  let list = data.value?.users || []
-  
-  if (selectedRole.value !== 'ALL') {
-    list = list.filter(u => u.role === selectedRole.value)
-  }
-  
-  if (searchQuery.value.trim()) {
-    const q = searchQuery.value.toLowerCase().trim()
-    list = list.filter(u => u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q))
-  }
-  
-  return list
+  return data.value.users.filter((user) => {
+    const matchesRole = selectedRole.value === 'ALL' || user.role === selectedRole.value
+    const matchesSearch = user.name.toLowerCase().includes(searchTerm.value) || user.email.toLowerCase().includes(searchTerm.value)
+    return matchesRole && matchesSearch
+  })
 })
 
 const roleBadgeColor = {
@@ -94,6 +90,12 @@ const statusBadgeColor = {
   SUSPENDED: 'warning',
   DELETED: 'error'
 } as const
+
+const statusLabel = {
+  ACTIVE: 'Aktif',
+  SUSPENDED: 'Ditangguhkan',
+  DELETED: 'Dihapus'
+}
 
 const formatDate = (dateStr: string) => {
   return new Date(dateStr).toLocaleDateString('id-ID', {
@@ -108,14 +110,10 @@ const formatDate = (dateStr: string) => {
 
 <template>
   <div class="space-y-6">
-    <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <header class="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-semibold text-highlighted">
-          Kelola Users
-        </h1>
-        <p class="text-sm text-muted">
-          Daftar seluruh pengguna terdaftar, status akun, dan peran sistem global mereka.
-        </p>
+        <h1 class="text-3xl font-semibold tracking-tight text-highlighted">Pengguna</h1>
+        <p class="mt-1 text-sm text-muted">Lihat peran, status akun, dan verifikasi email setiap pengguna.</p>
       </div>
 
       <UModal
@@ -125,7 +123,7 @@ const formatDate = (dateStr: string) => {
         :dismissible="!creatingUser"
         :close="!creatingUser"
       >
-        <UButton icon="i-lucide-user-plus">Tambah Pengguna</UButton>
+        <UButton icon="i-lucide-user-plus" size="lg">Tambah Pengguna</UButton>
 
         <template #body>
           <UForm :schema="createUserSchema" :state="form" class="space-y-4" @submit="createUser">
@@ -150,85 +148,50 @@ const formatDate = (dateStr: string) => {
           </UForm>
         </template>
       </UModal>
+    </header>
+
+    <div class="flex flex-col gap-2 sm:flex-row">
+      <UInput v-model="searchQuery" aria-label="Cari pengguna" placeholder="Cari nama atau email" icon="i-lucide-search" size="lg" class="sm:w-80" />
+      <USelect v-model="selectedRole" :items="roleFilterItems" aria-label="Filter peran" size="lg" class="sm:w-44" />
     </div>
 
-    <UCard>
-      <!-- Filters Header -->
-      <template #header>
-        <div class="flex flex-col sm:flex-row gap-3 items-center justify-between w-full">
-          <div class="w-full sm:max-w-xs">
-            <UInput 
-              v-model="searchQuery" 
-              placeholder="Cari nama atau email..." 
-              icon="i-lucide-search" 
-              class="w-full"
-            />
-          </div>
-          <div class="w-full sm:max-w-xs">
-            <USelect 
-              v-model="selectedRole" 
-              :items="roleFilterItems" 
-              class="w-full"
-            />
-          </div>
-        </div>
-      </template>
-
-      <!-- Loading State -->
-      <div v-if="pending" class="space-y-4 py-4">
-        <USkeleton v-for="i in 3" :key="i" class="h-16 w-full" />
-      </div>
-
-      <!-- Empty State -->
-      <div v-else-if="!filteredUsers.length" class="flex min-h-64 flex-col items-center justify-center text-center">
-        <UIcon name="i-lucide-users" class="mb-3 size-10 text-muted" />
-        <h2 class="text-lg font-semibold text-highlighted">Tidak ada pengguna ditemukan</h2>
-        <p class="mt-1 max-w-md text-sm text-muted">Coba ubah kata kunci pencarian atau filter peran Anda.</p>
-      </div>
-
-      <!-- Users List -->
-      <div v-else class="divide-y divide-default">
-        <div 
-          v-for="user in filteredUsers" 
-          :key="user.id" 
-          class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-4 first:pt-0 last:pb-0"
-        >
-          <!-- User Profile Details -->
-          <div class="flex items-center gap-3 min-w-0">
-            <UAvatar :src="user.image ?? undefined" :alt="user.name" size="md" />
+    <PaginatedCards
+      :items="filteredUsers"
+      label="pengguna"
+      :pending="pending"
+      :error="!!error"
+      :reset-key="filterKey"
+      grid-class="sm:grid-cols-2 2xl:grid-cols-3"
+      empty-icon="i-lucide-users"
+      :empty-title="hasFilters ? 'Tidak ada pengguna yang cocok' : 'Belum ada pengguna'"
+      :empty-description="hasFilters ? 'Ubah kata kunci atau filter peran untuk mencari lagi.' : 'Gunakan Tambah Pengguna untuk membuat akun.'"
+      @retry="refresh()"
+    >
+      <template #item="{ item: user }">
+        <UCard as="article" class="h-full" :ui="{ body: 'space-y-4 sm:p-5' }">
+          <div class="flex items-start gap-3">
+            <UAvatar :src="user.image ?? undefined" :alt="user.name" size="lg" aria-hidden="true" />
             <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                <h3 class="font-semibold text-highlighted truncate text-sm sm:text-base">{{ user.name }}</h3>
-                <UBadge size="xs" :color="roleBadgeColor[user.role]" variant="subtle">
-                  {{ user.role }}
-                </UBadge>
-                <UBadge size="xs" :color="statusBadgeColor[user.status]" variant="subtle">
-                  {{ user.status }}
-                </UBadge>
-              </div>
-              <p class="text-xs text-muted mt-0.5 truncate">{{ user.email }}</p>
+              <h2 class="font-semibold leading-tight wrap-anywhere text-highlighted">{{ user.name }}</h2>
+              <p class="mt-1 text-sm wrap-anywhere text-muted">{{ user.email }}</p>
             </div>
           </div>
-
-          <!-- Account Metadata -->
-          <div class="flex flex-row sm:flex-col justify-between sm:text-right shrink-0 gap-1 text-[11px] text-muted">
-            <div>
-              <span class="font-medium">Status Email:</span>
-              <UBadge 
-                size="xs" 
-                :color="user.emailVerified ? 'success' : 'warning'" 
-                variant="subtle"
-                class="ml-1 px-1 h-auto"
-              >
-                {{ user.emailVerified ? 'Terverifikasi' : 'Belum Verifikasi' }}
-              </UBadge>
-            </div>
-            <div>
-              <span class="font-medium">Bergabung:</span> {{ formatDate(user.createdAt) }}
-            </div>
+          <div class="flex flex-wrap gap-2">
+            <UBadge :color="roleBadgeColor[user.role]" variant="subtle">{{ user.role }}</UBadge>
+            <UBadge :color="statusBadgeColor[user.status]" variant="subtle">{{ statusLabel[user.status] }}</UBadge>
           </div>
-        </div>
-      </div>
-    </UCard>
+          <dl class="space-y-1 border-t border-default pt-3 text-sm">
+            <div class="flex flex-wrap gap-x-2">
+              <dt class="text-muted">Email</dt>
+              <dd>{{ user.emailVerified ? 'Terverifikasi' : 'Belum diverifikasi' }}</dd>
+            </div>
+            <div class="flex flex-wrap gap-x-2">
+              <dt class="text-muted">Bergabung</dt>
+              <dd><time :datetime="user.createdAt">{{ formatDate(user.createdAt) }}</time></dd>
+            </div>
+          </dl>
+        </UCard>
+      </template>
+    </PaginatedCards>
   </div>
 </template>

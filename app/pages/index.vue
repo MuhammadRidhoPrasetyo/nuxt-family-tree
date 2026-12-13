@@ -195,7 +195,7 @@ const steps = [
           <UIcon name="i-lucide-camera" class="size-5" />
           <UIcon name="i-lucide-badge" class="size-5" />
         </div>
-        <span class="copyright">© 2024 Family Tree. All rights reserved.</span>
+        <AppCopyright class="copyright" />
       </div>
     </footer>
   </div>

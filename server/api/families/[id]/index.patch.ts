@@ -1,14 +1,14 @@
 import { and, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
+import { familyProfileSchema } from '#shared/utils/family-profile'
 import { families } from '../../../database/schema'
 import { db } from '../../../utils/db'
 import { requireCurrentUser } from '../../../utils/session'
 
-const UpdateFamilySchema = z.object({
-  name: z.string().trim().min(2).max(150),
-  slug: z.string().trim().min(2).max(180).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-  description: z.string().trim().max(2000).optional().or(z.literal('')),
-  visibility: z.enum(['PRIVATE', 'INVITE_ONLY', 'PUBLIC'])
+const updateFamilySchema = familyProfileSchema.extend({
+  slug: z.string().trim().min(2).max(180).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+}).partial().refine(fields => Object.values(fields).some(value => value !== undefined), {
+  message: 'Sertakan setidaknya satu informasi keluarga yang ingin diperbarui.'
 })
 
 export default defineEventHandler(async (event) => {
@@ -19,15 +19,13 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'Family id is required' })
   }
 
-  const body = await readValidatedBody(event, (data) => UpdateFamilySchema.parse(data))
+  const body = await readValidatedBody(event, data => updateFamilySchema.parse(data))
 
   const [family] = await db
     .update(families)
     .set({
-      name: body.name,
-      slug: body.slug,
-      description: body.description || null,
-      visibility: body.visibility,
+      ...body,
+      description: body.description === '' ? null : body.description,
       updatedAt: new Date()
     })
     .where(and(

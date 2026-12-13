@@ -4,7 +4,7 @@ definePageMeta({
   middleware: 'admin'
 })
 
-useSeoMeta({ title: 'Kelola User Roles' })
+useSeoMeta({ title: 'Peran Pengguna' })
 
 type UserWithRole = {
   id: string
@@ -22,10 +22,12 @@ type Role = {
 const toast = useToast()
 const updatingId = ref<string | null>(null)
 
-const { data, pending, refresh } = await useFetch<{ users: UserWithRole[], roles: Role[] }>('/api/admin/user-roles', {
+const { data, pending, error, refresh } = await useFetch<{ users: UserWithRole[], roles: Role[] }>('/api/admin/user-roles', {
   credentials: 'include',
   default: () => ({ users: [], roles: [] })
 })
+
+const roleOptions = computed(() => data.value.roles.map(role => ({ label: role.name, value: role.id })))
 
 const changeRole = async (userId: string, roleId: string) => {
   updatingId.value = userId
@@ -49,53 +51,47 @@ const changeRole = async (userId: string, roleId: string) => {
 
 <template>
   <div class="space-y-6">
-    <div>
-      <h1 class="text-2xl font-semibold text-highlighted">
-        Kelola User Roles
-      </h1>
-      <p class="text-sm text-muted">
-        Petakan peran (role) untuk masing-masing akun pengguna terdaftar.
-      </p>
-    </div>
+    <header>
+      <h1 class="text-3xl font-semibold tracking-tight text-highlighted">Peran Pengguna</h1>
+      <p class="mt-1 text-sm text-muted">Pilih peran untuk menentukan hak akses setiap akun.</p>
+    </header>
 
-    <UCard>
-      <div v-if="pending" class="space-y-3">
-        <USkeleton v-for="item in 4" :key="item" class="h-16 w-full" />
-      </div>
-
-      <div v-else-if="!data.users.length" class="flex min-h-48 flex-col items-center justify-center text-center">
-        <UIcon name="i-lucide-users" class="mb-3 size-10 text-muted" />
-        <p class="text-sm text-muted">Belum ada user terdaftar.</p>
-      </div>
-
-      <div v-else class="divide-y divide-default">
-        <div
-          v-for="userItem in data.users"
-          :key="userItem.id"
-          class="flex flex-col gap-4 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
-        >
-          <div>
-            <h3 class="font-semibold text-highlighted">{{ userItem.name }}</h3>
-            <p class="text-sm text-muted">{{ userItem.email }}</p>
-            <div class="mt-1">
-              <span class="text-xs font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded">
-                Role Aktif: {{ userItem.roleName || 'Belum diatur (Default: USER)' }}
-              </span>
+    <PaginatedCards
+      :items="data.users"
+      label="pengguna"
+      :pending="pending"
+      :error="!!error"
+      grid-class="sm:grid-cols-2 2xl:grid-cols-3"
+      empty-icon="i-lucide-user-cog"
+      empty-title="Belum ada pengguna"
+      empty-description="Tambahkan pengguna sebelum menetapkan perannya."
+      :empty-actions="[{ label: 'Buka Pengguna', to: '/admin/users', color: 'neutral', variant: 'outline' }]"
+      @retry="refresh()"
+    >
+      <template #item="{ item: userItem }">
+        <UCard as="article" class="flex h-full flex-col" :ui="{ body: 'flex-1 sm:p-5', footer: 'px-4 py-3 sm:px-5' }">
+          <div class="flex items-start gap-3">
+            <UAvatar :alt="userItem.name" size="lg" aria-hidden="true" />
+            <div class="min-w-0">
+              <h2 class="font-semibold leading-tight wrap-anywhere text-highlighted">{{ userItem.name }}</h2>
+              <p class="mt-1 text-sm wrap-anywhere text-muted">{{ userItem.email }}</p>
             </div>
           </div>
-
-          <div class="flex items-center gap-3">
+          <template #footer>
             <USelect
-              :model-value="userItem.roleId || ''"
-              :items="data.roles.map(r => ({ label: r.name, value: r.id }))"
-              placeholder="Pilih Role"
-              class="w-48"
+              :model-value="userItem.roleId ?? undefined"
+              :items="roleOptions"
+              :aria-label="`Peran untuk ${userItem.name}`"
+              placeholder="USER (bawaan)"
+              size="lg"
+              class="w-full"
+              :disabled="updatingId !== null || !roleOptions.length"
               :loading="updatingId === userItem.id"
               @update:model-value="(val) => changeRole(userItem.id, val)"
             />
-          </div>
-        </div>
-      </div>
-    </UCard>
+          </template>
+        </UCard>
+      </template>
+    </PaginatedCards>
   </div>
 </template>

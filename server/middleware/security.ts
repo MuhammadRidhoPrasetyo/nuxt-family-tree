@@ -1,3 +1,5 @@
+import { getAuthConfig } from '../utils/authConfig'
+
 const buckets = new Map<string, { count: number, resetAt: number }>()
 
 const mutatingMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -56,15 +58,12 @@ export default defineEventHandler((event) => {
     return
   }
 
-  const config = useRuntimeConfig()
+  const config = getAuthConfig(event)
   const requestUrl = getRequestURL(event)
   const allowedOrigins = new Set([
     requestUrl.origin,
-    config.public.betterAuthUrl?.replace(/\/$/, ''),
-    ...(process.env.BETTER_AUTH_TRUSTED_ORIGINS || '')
-      .split(',')
-      .map(value => value.trim().replace(/\/$/, ''))
-      .filter(Boolean)
+    config.origin,
+    ...config.trustedOrigins
   ])
 
   if (!allowedOrigins.has(origin.replace(/\/$/, ''))) {

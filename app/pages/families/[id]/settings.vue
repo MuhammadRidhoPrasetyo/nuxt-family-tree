@@ -46,16 +46,9 @@ const familyNameForm = reactive({
   name: ''
 })
 
-const { data, error } = await useFetch<{ family: Family }>(`/api/families/${route.params.id}`, {
+const { data, pending: familyPending, error, refresh: refreshFamily } = await useLazyFetch<{ family: Family }>(`/api/families/${route.params.id}`, {
   credentials: 'include'
 })
-
-if (error.value) {
-  throw createError({
-    statusCode: error.value.statusCode || 404,
-    statusMessage: error.value.statusMessage || 'Family not found'
-  })
-}
 
 useSeoMeta({
   title: () => {
@@ -65,7 +58,7 @@ useSeoMeta({
 })
 
 // Fetch Privacy Settings
-const { data: privacyData, refresh: refreshPrivacy } = await useFetch<{
+const { data: privacyData, pending: privacyPending, error: privacyError, refresh: refreshPrivacy } = await useLazyFetch<{
   privacySettings: {
     showLivingPeople: boolean
     showBirthDate: boolean
@@ -81,7 +74,7 @@ const { data: privacyData, refresh: refreshPrivacy } = await useFetch<{
 
 const isOwner = computed(() => privacyData.value?.isOwner ?? false)
 
-const { data: treePreferenceData, refresh: refreshTreePreferences } = await useFetch<{ preferences: TreePreferences }>(`/api/families/${route.params.id}/tree-preferences`, {
+const { data: treePreferenceData, pending: treePending, error: treeError, refresh: refreshTreePreferences } = await useLazyFetch<{ preferences: TreePreferences }>(`/api/families/${route.params.id}/tree-preferences`, {
   credentials: 'include',
   default: () => ({ preferences: defaultTreePreferences })
 })
@@ -122,7 +115,7 @@ watch(() => privacyData.value, (newData) => {
 }, { deep: true })
 
 const updatePrivacySettings = async () => {
-  if (!isOwner.value) {
+  if (privacyPending.value || privacyError.value || !isOwner.value) {
     toast.add({ title: 'Akses Ditolak', description: 'Hanya pemilik (owner) yang dapat mengubah pengaturan ini.', color: 'error' })
     return
   }
@@ -145,6 +138,7 @@ const updatePrivacySettings = async () => {
 }
 
 const saveTreePreferences = async () => {
+  if (treePending.value || treeError.value || !treePreferenceData.value) return
   savingTreePreferences.value = true
   try {
     const res = await $fetch<{ preferences: TreePreferences }>(`/api/families/${route.params.id}/tree-preferences`, {
@@ -190,12 +184,7 @@ const updateFamilyName = async () => {
   try {
     const res = await $fetch<{ family: Family }>(`/api/families/${route.params.id}`, {
       method: 'PATCH',
-      body: {
-        name: nextName,
-        slug: data.value.family.slug,
-        description: data.value.family.description || '',
-        visibility: data.value.family.visibility
-      },
+      body: { name: nextName },
       credentials: 'include'
     })
 
@@ -238,7 +227,7 @@ const deleteFamily = async () => {
 }
 
 // COLLABORATORS STATE & METHODS
-const { data: collaborators, refresh: refreshCollaborators } = await useFetch<{
+const { data: collaborators, pending: collaboratorsPending, error: collaboratorsError, refresh: refreshCollaborators } = await useLazyFetch<{
   active: Array<{ id: string; userId: string; role: 'EDITOR' | 'VIEWER'; name: string | null; email: string; image: string | null }>
   pending: Array<{ id: string; email: string; role: 'EDITOR' | 'VIEWER'; expiredAt: string; createdAt: string }>
 }>(`/api/families/${route.params.id}/collaborators`, {
@@ -338,7 +327,7 @@ const removeCollab = async (id: string, type: 'ACTIVE' | 'PENDING', label: strin
         </p>
       </div>
 
-      <div v-if="isOwner" class="flex flex-wrap items-center gap-2">
+      <div v-if="data && !familyPending && !error && isOwner && !privacyPending && !privacyError" class="flex flex-wrap items-center gap-2">
         <UButton
           color="neutral"
           variant="outline"
@@ -359,8 +348,14 @@ const removeCollab = async (id: string, type: 'ACTIVE' | 'PENDING', label: strin
       </div>
     </div>
 
+    <USkeleton v-if="familyPending" class="h-32 w-full" aria-label="Memuat keluarga" />
+    <div v-else-if="error" role="alert" class="space-y-3">
+      <p class="text-sm text-muted">Pengaturan keluarga gagal dimuat.</p>
+      <UButton color="neutral" variant="outline" @click="refreshFamily()">Coba Lagi</UButton>
+    </div>
+    <template v-else-if="data">
     <!-- Alert for Non-Owner -->
-    <div v-if="!isOwner" class="p-4 rounded-xl border border-warning/20 bg-warning/5 text-warning flex items-start gap-3 text-sm">
+    <div v-if="privacyData && !privacyPending && !privacyError && !isOwner" class="p-4 rounded-xl border border-warning/20 bg-warning/5 text-warning flex items-start gap-3 text-sm">
       <UIcon name="i-lucide-alert-triangle" class="size-5 shrink-0 mt-0.5" />
       <div>
         <h4 class="font-semibold text-highlighted">Mode Lihat Saja</h4>
@@ -370,7 +365,12 @@ const removeCollab = async (id: string, type: 'ACTIVE' | 'PENDING', label: strin
       </div>
     </div>
 
-    <NodeVariantPicker
+    <USkeleton v-if="treePending" class="h-64 w-full" aria-label="Memuat tampilan pohon" />
+    <div v-else-if="treeError" role="alert" class="space-y-3">
+      <p class="text-sm text-muted">Tampilan pohon gagal dimuat.</p>
+      <UButton color="neutral" variant="outline" @click="refreshTreePreferences()">Coba Lagi</UButton>
+    </div>
+    <NodeVariantPicker v-else-if="treePreferenceData"
       v-model="treePreferences.nodeViewMode"
       :settings="treePreferences"
       :saving="savingTreePreferences"
@@ -387,7 +387,14 @@ const removeCollab = async (id: string, type: 'ACTIVE' | 'PENDING', label: strin
             <UBadge v-if="!isOwner" color="neutral" variant="subtle">Read-only</UBadge>
           </div>
         </template>
-        <form class="space-y-6" @submit.prevent="updatePrivacySettings">
+        <div v-if="privacyPending" class="space-y-4" aria-label="Memuat pengaturan privasi">
+          <USkeleton v-for="item in 4" :key="item" class="h-16 w-full" />
+        </div>
+        <div v-else-if="privacyError" role="alert" class="space-y-3">
+          <p class="text-sm text-muted">Pengaturan privasi gagal dimuat.</p>
+          <UButton color="neutral" variant="outline" @click="refreshPrivacy()">Coba Lagi</UButton>
+        </div>
+        <form v-else-if="privacyData" class="space-y-6" @submit.prevent="updatePrivacySettings">
           <div class="divide-y divide-default">
             
             <div class="flex items-center justify-between py-4 first:pt-0">
@@ -480,7 +487,14 @@ const removeCollab = async (id: string, type: 'ACTIVE' | 'PENDING', label: strin
             </div>
           </template>
 
-          <div class="space-y-6">
+          <div v-if="collaboratorsPending" class="space-y-3" aria-label="Memuat kolaborator">
+            <USkeleton v-for="item in 3" :key="item" class="h-14 w-full" />
+          </div>
+          <div v-else-if="collaboratorsError" role="alert" class="space-y-3">
+            <p class="text-sm text-muted">Daftar kolaborator gagal dimuat.</p>
+            <UButton color="neutral" variant="outline" @click="refreshCollaborators()">Coba Lagi</UButton>
+          </div>
+          <div v-else class="space-y-6">
             <!-- Active Collaborators -->
             <div>
               <h3 class="text-xs font-semibold text-muted uppercase tracking-wider mb-3">Aktif</h3>
@@ -559,6 +573,8 @@ const removeCollab = async (id: string, type: 'ACTIVE' | 'PENDING', label: strin
         </UCard>
       </div>
     </div>
+
+    </template>
 
     <UModal
       v-model:open="isEditNameModalOpen"

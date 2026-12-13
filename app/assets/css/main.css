@@ -38,3 +38,17 @@ body {
 .vue-flow__node {
   border-radius: 8px;
 }
+
+@media (max-width: 639px) {
+  .vue-flow__minimap {
+    width: 120px;
+    height: 90px;
+    margin: 8px;
+  }
+
+  .vue-flow__minimap > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+}

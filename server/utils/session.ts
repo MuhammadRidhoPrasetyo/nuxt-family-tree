@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { user } from '../database/schema'
 import { db } from './db'
-import { auth } from './auth'
+import { getAuth } from './auth'
 
 type H3Event = Parameters<Parameters<typeof defineEventHandler>[0]>[0]
 
@@ -18,7 +18,7 @@ export async function requireCurrentUser(event: H3Event) {
     }
   }
 
-  const session = await auth.api.getSession({ headers })
+  const session = await getAuth(event).api.getSession({ headers })
 
   if (!session?.user) {
     throw createError({

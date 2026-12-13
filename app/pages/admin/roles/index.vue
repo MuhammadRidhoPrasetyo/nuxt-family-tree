@@ -4,7 +4,7 @@ definePageMeta({
   middleware: 'admin'
 })
 
-useSeoMeta({ title: 'Kelola Roles' })
+useSeoMeta({ title: 'Peran' })
 
 type Role = {
   id: string
@@ -15,6 +15,7 @@ type Role = {
 
 const toast = useToast()
 const loading = ref(false)
+const createOpen = ref(false)
 const deletingId = ref<string | null>(null)
 
 const form = reactive({
@@ -22,7 +23,7 @@ const form = reactive({
   description: ''
 })
 
-const { data, pending, refresh } = await useFetch<{ roles: Role[] }>('/api/admin/roles', {
+const { data, pending, error, refresh } = await useFetch<{ roles: Role[] }>('/api/admin/roles', {
   credentials: 'include',
   default: () => ({ roles: [] })
 })
@@ -40,6 +41,7 @@ const createRole = async () => {
     toast.add({ title: 'Role berhasil ditambahkan' })
     form.name = ''
     form.description = ''
+    createOpen.value = false
     await refresh()
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Gagal menambahkan role.'
@@ -71,70 +73,61 @@ const deleteRole = async (id: string, name: string) => {
 
 <template>
   <div class="space-y-6">
-    <div>
-      <h1 class="text-2xl font-semibold text-highlighted">
-        Kelola Roles
-      </h1>
-      <p class="text-sm text-muted">
-        Definisikan peran pengguna untuk hak akses sistem global.
-      </p>
-    </div>
-
-    <div class="grid gap-6 lg:grid-cols-[360px_1fr]">
-      <!-- Form Input -->
-      <UCard>
-        <template #header>
-          <h2 class="font-semibold text-highlighted">
-            Tambah Role Baru
-          </h2>
+    <header class="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 class="text-3xl font-semibold tracking-tight text-highlighted">Peran</h1>
+        <p class="mt-1 text-sm text-muted">Tentukan peran yang dapat diberikan kepada akun pengguna.</p>
+      </div>
+      <UModal v-model:open="createOpen" title="Tambah Peran" :close="!loading" :dismissible="!loading">
+        <UButton icon="i-lucide-plus" size="lg">Tambah Peran</UButton>
+        <template #body>
+          <form class="space-y-4" @submit.prevent="createRole">
+            <UFormField label="Nama Peran" name="name" required>
+              <UInput v-model="form.name" required class="w-full" />
+            </UFormField>
+            <UFormField label="Deskripsi" name="description">
+              <UTextarea v-model="form.description" :rows="3" class="w-full" />
+            </UFormField>
+            <UButton type="submit" :loading="loading">Simpan Peran</UButton>
+          </form>
         </template>
-        <form class="space-y-4" @submit.prevent="createRole">
-          <UFormField label="Nama Role" name="name" required>
-            <UInput v-model="form.name" placeholder="Contoh: EDITOR, VIEWER" required class="w-full" />
-          </UFormField>
+      </UModal>
+    </header>
 
-          <UFormField label="Deskripsi" name="description">
-            <UTextarea v-model="form.description" placeholder="Keterangan role..." :rows="3" class="w-full" />
-          </UFormField>
-
-          <UButton type="submit" block :loading="loading" icon="i-lucide-plus">
-            Tambah Role
-          </UButton>
-        </form>
-      </UCard>
-
-      <!-- List Data -->
-      <UCard>
-        <div v-if="pending" class="space-y-3">
-          <USkeleton v-for="item in 3" :key="item" class="h-16 w-full" />
-        </div>
-
-        <div v-else-if="!data.roles.length" class="flex min-h-48 flex-col items-center justify-center text-center">
-          <UIcon name="i-lucide-shield" class="mb-3 size-10 text-muted" />
-          <p class="text-sm text-muted">Belum ada role terdaftar.</p>
-        </div>
-
-        <div v-else class="divide-y divide-default">
-          <div
-            v-for="role in data.roles"
-            :key="role.id"
-            class="flex items-center justify-between py-3 first:pt-0 last:pb-0"
-          >
-            <div>
-              <h3 class="font-semibold text-highlighted">{{ role.name }}</h3>
-              <p class="text-sm text-muted">{{ role.description || '-' }}</p>
+    <PaginatedCards
+      :items="data.roles"
+      label="peran"
+      grid-class="sm:grid-cols-2 2xl:grid-cols-3"
+      :pending="pending"
+      :error="!!error"
+      empty-icon="i-lucide-shield"
+      empty-title="Belum ada peran"
+      empty-description="Tambahkan peran untuk mengatur hak akses pengguna."
+      @retry="refresh()"
+    >
+      <template #item="{ item: role }">
+        <UCard as="article" class="h-full" :ui="{ body: 'sm:p-5' }">
+          <div class="flex items-start gap-3">
+            <UIcon name="i-lucide-shield" class="mt-1 size-5 shrink-0 text-muted" />
+            <div class="min-w-0 flex-1">
+              <h2 class="font-semibold wrap-anywhere text-highlighted">{{ role.name }}</h2>
+              <p v-if="role.description" class="mt-1 text-sm wrap-anywhere text-muted">{{ role.description }}</p>
+              <p v-if="role.name === 'USER' || role.name === 'ADMIN'" class="mt-1 text-sm text-muted">Peran bawaan</p>
             </div>
             <UButton
               v-if="role.name !== 'USER' && role.name !== 'ADMIN'"
               icon="i-lucide-trash-2"
               color="error"
               variant="ghost"
+              :aria-label="`Hapus peran ${role.name}`"
+              :disabled="deletingId !== null"
               :loading="deletingId === role.id"
+              class="-me-2 -mt-2 min-h-11 min-w-11 shrink-0 justify-center"
               @click="deleteRole(role.id, role.name)"
             />
           </div>
-        </div>
-      </UCard>
-    </div>
+        </UCard>
+      </template>
+    </PaginatedCards>
   </div>
 </template>

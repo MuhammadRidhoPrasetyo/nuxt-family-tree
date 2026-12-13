@@ -1,14 +1,9 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
 
-defineProps<{
-  collapsed?: boolean
-}>()
-
 const currentUser = useCurrentUser()
 const authClient = useAuthClient()
 const toast = useToast()
-const colorMode = useColorMode()
 const appConfig = useAppConfig()
 
 const colors = ['red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan', 'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose']
@@ -25,7 +20,7 @@ const user = computed(() => ({
   name: currentUser.value?.name || 'User',
   avatar: currentUser.value?.image
     ? { src: currentUser.value.image, alt: currentUser.value.name || 'User' }
-    : { icon: 'i-lucide-user' }
+    : { alt: currentUser.value?.name || 'User' }
 }))
 
 const items = computed<DropdownMenuItem[][]>(() => ([
@@ -38,18 +33,18 @@ const items = computed<DropdownMenuItem[][]>(() => ([
   ],
   [
     {
-      label: 'Dashboard',
-      icon: 'i-lucide-layout-dashboard',
-      to: '/dashboard'
+      label: 'Profil & Keamanan',
+      icon: 'i-lucide-user-round',
+      to: '/profile'
     }
   ],
   [
     {
-      label: 'Theme',
+      label: 'Warna Tema',
       icon: 'i-lucide-palette',
       children: [
         {
-          label: 'Primary',
+          label: 'Utama',
           slot: 'chip',
           chip: appConfig.ui.colors.primary,
           content: {
@@ -89,37 +84,11 @@ const items = computed<DropdownMenuItem[][]>(() => ([
           }))
         }
       ]
-    },
-    {
-      label: 'Appearance',
-      icon: 'i-lucide-sun-moon',
-      children: [
-        {
-          label: 'Light',
-          icon: 'i-lucide-sun',
-          type: 'checkbox',
-          checked: colorMode.value === 'light',
-          onSelect(e: Event) {
-            e.preventDefault()
-            colorMode.preference = 'light'
-          }
-        },
-        {
-          label: 'Dark',
-          icon: 'i-lucide-moon',
-          type: 'checkbox',
-          checked: colorMode.value === 'dark',
-          onSelect(e: Event) {
-            e.preventDefault()
-            colorMode.preference = 'dark'
-          }
-        }
-      ]
     }
   ],
   [
     {
-      label: 'Log out',
+      label: 'Keluar',
       icon: 'i-lucide-log-out',
       onSelect: logout
     }
@@ -130,24 +99,19 @@ const items = computed<DropdownMenuItem[][]>(() => ([
 <template>
   <UDropdownMenu
     :items="items"
-    :content="{ align: 'center', collisionPadding: 12 }"
-    :ui="{ content: collapsed ? 'w-48' : 'w-(--reka-dropdown-menu-trigger-width)' }"
+    :content="{ align: 'end', sideOffset: 8, collisionPadding: 12 }"
+    :ui="{ content: 'min-w-56' }"
   >
     <UButton
-      v-bind="{
-        ...user,
-        label: collapsed ? undefined : user?.name,
-        trailingIcon: collapsed ? undefined : 'i-lucide-chevrons-up-down'
-      }"
       color="neutral"
       variant="ghost"
-      block
-      :square="collapsed"
-      class="data-[state=open]:bg-elevated"
-      :ui="{
-        trailingIcon: 'text-dimmed'
-      }"
-    />
+      :aria-label="`Menu akun ${user.name}`"
+      class="min-h-11 min-w-11 shrink-0 justify-center data-[state=open]:bg-elevated"
+    >
+      <UAvatar v-bind="user.avatar" size="sm" aria-hidden="true" />
+      <span class="hidden max-w-36 truncate sm:block">{{ user.name }}</span>
+      <UIcon name="i-lucide-chevron-down" class="hidden size-4 text-muted sm:block" />
+    </UButton>
 
     <template #chip-leading="{ item }">
       <div class="inline-flex items-center justify-center shrink-0 size-5">

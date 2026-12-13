@@ -147,6 +147,9 @@ const isSlideoverOpen = ref(false)
 const selectedNodeId = ref<string | null>(null)
 const savingMember = ref(false)
 const uploadingPhoto = ref(false)
+const loadingMember = ref(false)
+const memberLoadError = ref('')
+let memberController: AbortController | undefined
 let memberOpenRequest = 0
 let photoUploadRequest = 0
 const stagedPhoto = shallowRef<{ url: string, preview: string }>()
@@ -191,6 +194,7 @@ watch(() => memberForm.photoUrl, url => {
 })
 onBeforeUnmount(() => {
   memberOpenRequest++
+  memberController?.abort()
   photoUploadRequest++
   clearPhotoPreview()
 })
@@ -203,6 +207,9 @@ const genderItems = [
 
 const resetForm = () => {
   memberOpenRequest++
+  memberController?.abort()
+  loadingMember.value = false
+  memberLoadError.value = ''
   photoUploadRequest++
   uploadingPhoto.value = false
   clearPhotoPreview()
@@ -232,20 +239,35 @@ const openCreateMode = () => {
 }
 
 const onNodeClick = async ({ node }: { node: { id: string } }) => {
+  if (savingMember.value) return
+  resetForm()
+  selectedNodeId.value = node.id
+  isSlideoverOpen.value = true
+  loadingMember.value = true
   const request = ++memberOpenRequest
+  const controller = new AbortController()
+  memberController = controller
   try {
-    const { member } = await $fetch<{ member: EditableMember }>(`/api/families/${route.params.id}/members/${node.id}`)
+    const { member } = await $fetch<{ member: EditableMember }>(`/api/families/${route.params.id}/members/${node.id}`, {
+      signal: controller.signal,
+      retry: 0
+    })
     if (request !== memberOpenRequest) return
     openMemberForm(node.id, member)
   } catch (err: any) {
     if (request !== memberOpenRequest) return
-    toast.add({
-      title: 'Gagal memuat detail anggota',
-      description: err.data?.message || err.message,
-      color: 'error'
-    })
+    memberLoadError.value = err.data?.message || 'Detail anggota gagal dimuat.'
+  } finally {
+    if (request === memberOpenRequest) loadingMember.value = false
   }
 }
+
+watch(isSlideoverOpen, open => {
+  if (open) return
+  memberOpenRequest++
+  memberController?.abort()
+  photoUploadRequest++
+}, { flush: 'sync' })
 
 type EditableMember = {
   fullName: string
@@ -423,7 +445,7 @@ const handleFileUpload = async (event: Event) => {
 }
 
 const saveMember = async () => {
-  if (uploadingPhoto.value || savingMember.value) return
+  if (uploadingPhoto.value || savingMember.value || loadingMember.value || memberLoadError.value) return
   if (!memberForm.fullName.trim()) {
     toast.add({ title: 'Validasi gagal', description: 'Nama Lengkap wajib diisi.', color: 'warning' })
     return
@@ -795,6 +817,7 @@ const exportTreeAsPng = async () => {
 // Audit Logs
 const isAuditLogModalOpen = ref(false)
 const loadingAuditLogs = ref(false)
+const auditLogsError = ref(false)
 const auditLogsList = ref<any[]>([])
 
 const openAuditLogModal = async () => {
@@ -804,13 +827,14 @@ const openAuditLogModal = async () => {
 
 const fetchAuditLogs = async () => {
   loadingAuditLogs.value = true
+  auditLogsError.value = false
   try {
     const res = await $fetch<{ logs: any[] }>(`/api/families/${route.params.id}/audit-logs`, {
       credentials: 'include'
     })
     auditLogsList.value = res.logs
-  } catch (err: any) {
-    toast.add({ title: 'Gagal memuat log aktivitas', description: err.data?.message || err.message, color: 'error' })
+  } catch {
+    auditLogsError.value = true
   } finally {
     loadingAuditLogs.value = false
   }
@@ -1289,7 +1313,17 @@ const submitRelation = async () => {
       :ui="{ content: 'max-w-md sm:max-w-lg' }"
     >
       <template #body>
-        <div class="space-y-4">
+        <div v-if="loadingMember" class="space-y-4" role="status" aria-label="Memuat biodata anggota" aria-busy="true">
+          <p class="text-sm text-muted">Memuat biodata anggota…</p>
+          <USkeleton v-for="item in 5" :key="item" class="h-16 w-full" />
+        </div>
+        <div v-else-if="memberLoadError" class="space-y-3" role="alert">
+          <p class="text-sm text-muted">{{ memberLoadError }}</p>
+          <UButton v-if="selectedNodeId" color="neutral" variant="outline" @click="onNodeClick({ node: { id: selectedNodeId } })">
+            Coba Lagi
+          </UButton>
+        </div>
+        <div v-else class="space-y-4">
           <!-- Quick Generate Relations Buttons (Only in Edit/Selected Mode) -->
           <div v-if="selectedNodeId" class="space-y-3 pb-4 border-b border-default">
             <div class="space-y-3">
@@ -1512,7 +1546,7 @@ const submitRelation = async () => {
         <div class="flex justify-between items-center w-full">
           <div>
             <UButton 
-              v-if="selectedNodeId" 
+              v-if="selectedNodeId && !loadingMember && !memberLoadError"
               color="error" 
               variant="subtle" 
               icon="i-lucide-trash-2"
@@ -1525,7 +1559,7 @@ const submitRelation = async () => {
             <UButton color="neutral" variant="outline" @click="isSlideoverOpen = false">
               Batal
             </UButton>
-            <UButton type="submit" icon="i-lucide-save" :loading="savingMember" :disabled="uploadingPhoto" @click="saveMember">
+            <UButton type="submit" icon="i-lucide-save" :loading="savingMember" :disabled="uploadingPhoto || loadingMember || !!memberLoadError" @click="saveMember">
               Simpan
             </UButton>
           </div>
@@ -1739,34 +1773,31 @@ const submitRelation = async () => {
     <!-- Modal Log Aktivitas -->
     <UModal v-model:open="isAuditLogModalOpen" title="Log Aktivitas Keluarga" description="Daftar aktivitas penambahan, pembaruan, dan penghapusan anggota keluarga.">
       <template #body>
-        <div class="space-y-4 pt-2 max-h-96 overflow-y-auto">
-          <div v-if="loadingAuditLogs" class="space-y-3">
-            <USkeleton v-for="i in 3" :key="i" class="h-14 w-full" />
-          </div>
-          
-          <div v-else-if="!auditLogsList.length" class="text-center py-8 text-sm text-muted">
-            Belum ada aktivitas tercatat.
-          </div>
-          
-          <div v-else class="space-y-3 pr-1">
-            <div 
-              v-for="log in auditLogsList" 
-              :key="log.id" 
-              class="flex gap-3 p-3 rounded-lg border border-default bg-elevated/20 text-xs"
-            >
-              <UAvatar :src="log.user?.image" :alt="log.user?.name" size="xs" class="mt-0.5" />
-              <div class="flex-1 min-w-0">
-                <p class="font-medium text-highlighted">
-                  {{ formatLogMessage(log) }}
-                </p>
-                <div class="flex items-center gap-1.5 mt-1 text-muted">
-                  <span>{{ new Date(log.createdAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) }}</span>
-                  <span v-if="log.user?.email">&bull; {{ log.user.email }}</span>
-                </div>
+        <PaginatedCards
+          :items="auditLogsList"
+          label="catatan aktivitas"
+          :page-size="4"
+          grid-class="grid-cols-1"
+          :pending="loadingAuditLogs"
+          :error="auditLogsError"
+          empty-icon="i-lucide-history"
+          empty-title="Belum ada aktivitas tercatat"
+          empty-description="Perubahan anggota keluarga akan muncul di sini."
+          @retry="fetchAuditLogs"
+        >
+          <template #item="{ item: log }">
+            <UCard as="article" :ui="{ body: 'flex items-start gap-3 p-3 sm:p-3' }">
+              <UAvatar :src="log.user?.image" :alt="log.user?.name" size="sm" aria-hidden="true" />
+              <div class="min-w-0 flex-1 text-sm wrap-anywhere">
+                <p class="font-medium text-highlighted">{{ formatLogMessage(log) }}</p>
+                <time :datetime="log.createdAt" class="mt-1 block text-muted">
+                  {{ new Date(log.createdAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) }}
+                </time>
+                <p v-if="log.user?.email" class="text-muted">{{ log.user.email }}</p>
               </div>
-            </div>
-          </div>
-        </div>
+            </UCard>
+          </template>
+        </PaginatedCards>
       </template>
       <template #footer>
         <div class="flex justify-end w-full">

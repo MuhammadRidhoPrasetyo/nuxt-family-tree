@@ -51,6 +51,10 @@ export default defineNuxtConfig({
   runtimeConfig: {
     databaseUrl: process.env.DATABASE_URL,
     betterAuthSecret: process.env.BETTER_AUTH_SECRET,
+    betterAuthTrustedOrigins: process.env.BETTER_AUTH_TRUSTED_ORIGINS || '',
+    // Configure mail credentials at runtime so they stay out of the build.
+    resendApiKey: '',
+    authEmailFrom: '',
     googleClientId: process.env.GOOGLE_CLIENT_ID,
     googleClientSecret: process.env.GOOGLE_CLIENT_SECRET,
     public: {

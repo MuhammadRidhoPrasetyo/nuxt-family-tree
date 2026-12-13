@@ -17,9 +17,9 @@ type Invitation = {
 }
 
 const toast = useToast()
-const processingId = ref<string | null>(null)
+const processing = ref<{ id: string, action: 'accept' | 'decline' } | null>(null)
 
-const { data, pending, refresh } = await useFetch<{ invitations: Invitation[] }>('/api/invitations', {
+const { data, pending, error, refresh } = await useLazyFetch<{ invitations: Invitation[] }>('/api/invitations', {
   credentials: 'include',
   default: () => ({ invitations: [] })
 })
@@ -38,7 +38,7 @@ const formatDate = (dateStr: string) => {
 }
 
 const acceptInvite = async (id: string, familyName: string) => {
-  processingId.value = id
+  processing.value = { id, action: 'accept' }
   try {
     await $fetch(`/api/invitations/${id}/accept`, {
       method: 'POST',
@@ -50,12 +50,12 @@ const acceptInvite = async (id: string, familyName: string) => {
     const message = error.data?.message || 'Gagal menerima undangan.'
     toast.add({ title: 'Gagal', description: message, color: 'error' })
   } finally {
-    processingId.value = null
+    processing.value = null
   }
 }
 
 const declineInvite = async (id: string) => {
-  processingId.value = id
+  processing.value = { id, action: 'decline' }
   try {
     await $fetch(`/api/invitations/${id}/decline`, {
       method: 'POST',
@@ -67,80 +67,67 @@ const declineInvite = async (id: string) => {
     const message = error.data?.message || 'Gagal menolak undangan.'
     toast.add({ title: 'Gagal', description: message, color: 'error' })
   } finally {
-    processingId.value = null
+    processing.value = null
   }
 }
 </script>
 
 <template>
   <div class="space-y-6">
-    <div>
-      <h1 class="text-2xl font-semibold text-highlighted">
-        Undangan Masuk
-      </h1>
-      <p class="text-sm text-muted">
-        Daftar undangan kolaborasi dari pemilik silsilah keluarga lainnya untuk berkolaborasi bersama.
-      </p>
-    </div>
+    <header>
+      <h1 class="text-3xl font-semibold tracking-tight text-highlighted">Undangan Masuk</h1>
+      <p class="mt-1 text-sm text-muted">Tinjau undangan untuk bergabung ke pohon keluarga lain.</p>
+    </header>
 
-    <UCard>
-      <div v-if="pending" class="space-y-3 py-4">
-        <USkeleton v-for="item in 2" :key="item" class="h-16 w-full" />
-      </div>
-
-      <div v-else-if="!data.invitations.length" class="flex min-h-64 flex-col items-center justify-center text-center">
-        <UIcon name="i-lucide-mail-open" class="mb-3 size-10 text-muted" />
-        <h2 class="text-lg font-semibold text-highlighted">Tidak ada undangan baru</h2>
-        <p class="mt-1 max-w-md text-sm text-muted">Saat ini Anda tidak memiliki undangan kolaborasi yang tertunda.</p>
-      </div>
-
-      <div v-else class="divide-y divide-default">
-        <div
-          v-for="invite in data.invitations"
-          :key="invite.id"
-          class="flex flex-col gap-4 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
-        >
-          <div class="space-y-1">
-            <div class="flex items-center gap-2">
-              <span class="size-2 rounded-full bg-warning animate-pulse shrink-0" />
-              <h2 class="font-semibold text-highlighted">
-                Undangan bergabung dengan "{{ invite.familyName }}"
-              </h2>
-            </div>
-            <p class="text-xs text-muted">
-              Diundang oleh: <span class="font-medium text-highlighted">{{ invite.inviterName || 'Pemilik Keluarga' }}</span>
-            </p>
-            <div class="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted">
-              <span>Peran: {{ roleLabel[invite.role] }}</span>
-              <span>Hingga: {{ formatDate(invite.expiredAt) }}</span>
+    <PaginatedCards
+      :items="data.invitations"
+      label="undangan"
+      :pending="pending"
+      :error="!!error"
+      empty-icon="i-lucide-mail-open"
+      empty-title="Tidak ada undangan baru"
+      empty-description="Undangan kolaborasi akan muncul di sini saat diterima."
+      @retry="refresh()"
+    >
+      <template #item="{ item: invite }">
+        <UCard as="article" class="flex h-full flex-col" :ui="{ body: 'flex-1 sm:p-5', footer: 'flex flex-wrap justify-end gap-2 px-4 py-2 sm:px-5' }">
+          <div class="flex items-start gap-3">
+            <UIcon name="i-lucide-mail" class="mt-0.5 size-5 shrink-0 text-muted" />
+            <div class="min-w-0">
+              <h2 class="text-lg font-semibold leading-tight wrap-anywhere text-highlighted">{{ invite.familyName }}</h2>
+              <p class="mt-1 text-sm wrap-anywhere text-muted">Dari {{ invite.inviterName || 'pemilik keluarga' }}</p>
             </div>
           </div>
+          <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <UBadge color="neutral" variant="subtle">{{ roleLabel[invite.role] }}</UBadge>
+            <p class="text-sm text-muted">Berlaku sampai <time :datetime="invite.expiredAt">{{ formatDate(invite.expiredAt) }}</time></p>
+          </div>
 
-          <div class="flex shrink-0 gap-2 items-center">
+          <template #footer>
             <UButton
               color="error"
-              variant="outline"
-              size="sm"
+              variant="ghost"
               icon="i-lucide-x"
-              :disabled="processingId !== null"
-              :loading="processingId === invite.id"
+              :disabled="processing !== null"
+              :loading="processing?.id === invite.id && processing.action === 'decline'"
+              class="min-h-11"
               @click="declineInvite(invite.id)"
             >
               Tolak
             </UButton>
             <UButton
-              color="primary"
-              size="sm"
+              variant="soft"
               icon="i-lucide-check"
-              :disabled="processingId !== null"
-              :loading="processingId === invite.id"
+              :disabled="processing !== null"
+              :loading="processing?.id === invite.id && processing.action === 'accept'"
+              class="min-h-11"
               @click="acceptInvite(invite.id, invite.familyName)"
             >
               Terima
             </UButton>
-          </div>
-        </div>
-      </div>
-    </UCard>
+          </template>
+        </UCard>
+      </template>
+    </PaginatedCards>
   </div>
 </template>

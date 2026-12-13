@@ -6,7 +6,7 @@ definePageMeta({
 
 useSeoMeta({ title: 'Dashboard Admin' })
 
-const { data, pending } = await useFetch<{
+const { data, pending, error, refresh } = await useLazyFetch<{
   stats: {
     usersCount: number
     familiesCount: number
@@ -53,100 +53,92 @@ const formatDate = (dateStr: string) => {
 
 <template>
   <div class="space-y-6">
-    <div>
-      <h1 class="text-2xl font-semibold text-highlighted">
-        Overview Dashboard
-      </h1>
-      <p class="text-sm text-muted">
-        Ringkasan data statistik sistem silsilah keluarga global secara real-time.
-      </p>
-    </div>
+    <header>
+      <h1 class="text-3xl font-semibold tracking-tight text-highlighted">Ringkasan Admin</h1>
+      <p class="mt-1 text-sm text-muted">Pantau jumlah akun dan silsilah yang tersimpan di Family Tree.</p>
+    </header>
 
-    <!-- Loading Skeleton -->
-    <div v-if="pending" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div v-if="pending" class="grid grid-cols-2 gap-3 xl:grid-cols-4" role="status">
+      <span class="sr-only">Memuat ringkasan admin</span>
       <USkeleton v-for="i in 4" :key="i" class="h-24 w-full" />
     </div>
+    <UAlert
+      v-else-if="error"
+      role="alert"
+      color="error"
+      variant="subtle"
+      title="Gagal memuat ringkasan admin"
+      :actions="[{ label: 'Coba lagi', color: 'neutral', variant: 'outline', onClick: () => refresh() }]"
+    />
+    <dl v-else-if="data" class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-default bg-border xl:grid-cols-4">
+      <div v-for="stat in statsItems" :key="stat.label" class="bg-default p-3 sm:p-4">
+        <dt class="flex flex-wrap items-center gap-2 text-sm text-muted">
+          <UIcon :name="stat.icon" class="size-4 shrink-0" />
+          {{ stat.label }}
+        </dt>
+        <dd class="mt-2 text-2xl font-semibold tabular-nums text-highlighted">{{ stat.value }}</dd>
+      </div>
+    </dl>
 
-    <!-- Stats Grid -->
-    <div v-else class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <UCard v-for="stat in statsItems" :key="stat.label">
-        <div class="flex items-center justify-between">
-          <div>
-            <p class="text-sm text-muted">
-              {{ stat.label }}
-            </p>
-            <p class="mt-2 text-3xl font-semibold text-highlighted">
-              {{ stat.value }}
-            </p>
-          </div>
-          <UIcon :name="stat.icon" class="size-7 text-primary" />
+    <div v-if="!error" class="grid gap-8 xl:grid-cols-2">
+      <section aria-labelledby="recent-users-heading">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 id="recent-users-heading" class="text-lg font-semibold text-highlighted">Pendaftaran Terbaru</h2>
+          <UButton to="/admin/users" color="neutral" variant="ghost" class="min-h-11">Semua pengguna</UButton>
         </div>
-      </UCard>
-    </div>
-
-    <div class="grid gap-6 lg:grid-cols-2">
-      <!-- Recent Users -->
-      <UCard>
-        <template #header>
-          <div class="flex items-center justify-between">
-            <h2 class="font-semibold text-highlighted">Pendaftaran Terbaru</h2>
-            <UButton to="/admin/user-roles" size="xs" color="neutral" variant="subtle">Kelola Roles</UButton>
-          </div>
-        </template>
-
-        <div v-if="pending" class="space-y-3 py-2">
-          <USkeleton v-for="i in 3" :key="i" class="h-10 w-full" />
-        </div>
-        <div v-else-if="!data?.recentUsers.length" class="text-sm text-muted text-center py-6">
-          Belum ada pengguna terdaftar.
-        </div>
-        <div v-else class="divide-y divide-default">
-          <div 
-            v-for="user in data.recentUsers" 
-            :key="user.id" 
-            class="flex items-center justify-between py-3 first:pt-0 last:pb-0 gap-3"
-          >
-            <div class="flex items-center gap-2.5 min-w-0">
-              <UAvatar :src="user.image ?? undefined" :alt="user.name" size="sm" />
-              <div class="min-w-0">
-                <p class="text-sm font-medium text-highlighted truncate">{{ user.name }}</p>
-                <p class="text-[10px] text-muted truncate">{{ user.email }}</p>
+        <PaginatedCards
+          :items="data?.recentUsers ?? []"
+          label="pendaftaran terbaru"
+          :page-size="3"
+          grid-class="grid-cols-1"
+          :pending="pending"
+          empty-icon="i-lucide-users"
+          empty-title="Belum ada pendaftaran"
+          empty-description="Akun yang baru dibuat akan tampil di sini."
+        >
+          <template #item="{ item: user }">
+            <UCard as="article" :ui="{ body: 'flex flex-wrap items-center justify-between gap-3 sm:px-4 sm:py-3' }">
+              <div class="flex min-w-0 items-center gap-3">
+                <UAvatar :src="user.image ?? undefined" :alt="user.name" aria-hidden="true" />
+                <div class="min-w-0">
+                  <h3 class="font-medium wrap-anywhere text-highlighted">{{ user.name }}</h3>
+                  <p class="text-sm wrap-anywhere text-muted">{{ user.email }}</p>
+                </div>
               </div>
-            </div>
-            <span class="text-[10px] text-muted shrink-0">{{ formatDate(user.createdAt) }}</span>
-          </div>
-        </div>
-      </UCard>
+              <time :datetime="user.createdAt" class="text-sm text-muted">{{ formatDate(user.createdAt) }}</time>
+            </UCard>
+          </template>
+        </PaginatedCards>
+      </section>
 
-      <!-- Recent Families -->
-      <UCard>
-        <template #header>
-          <h2 class="font-semibold text-highlighted">Silsilah Baru Dibuat</h2>
-        </template>
-
-        <div v-if="pending" class="space-y-3 py-2">
-          <USkeleton v-for="i in 3" :key="i" class="h-10 w-full" />
+      <section aria-labelledby="recent-families-heading">
+        <div class="mb-3 flex min-h-11 items-center">
+          <h2 id="recent-families-heading" class="text-lg font-semibold text-highlighted">Silsilah Terbaru</h2>
         </div>
-        <div v-else-if="!data?.recentFamilies.length" class="text-sm text-muted text-center py-6">
-          Belum ada silsilah keluarga yang dibuat.
-        </div>
-        <div v-else class="divide-y divide-default">
-          <div 
-            v-for="fam in data.recentFamilies" 
-            :key="fam.id" 
-            class="flex items-center justify-between py-3 first:pt-0 last:pb-0 gap-3"
-          >
-            <div class="min-w-0">
-              <p class="text-sm font-medium text-highlighted truncate">{{ fam.name }}</p>
-              <p class="text-[10px] text-muted truncate">Pemilik: {{ fam.ownerName || fam.ownerEmail || 'Unknown' }}</p>
-            </div>
-            <div class="text-right shrink-0">
-              <p class="text-[10px] text-muted">{{ formatDate(fam.createdAt) }}</p>
-              <p class="text-[9px] text-primary mt-0.5">/{{ fam.slug }}</p>
-            </div>
-          </div>
-        </div>
-      </UCard>
+        <PaginatedCards
+          :items="data?.recentFamilies ?? []"
+          label="silsilah terbaru"
+          :page-size="3"
+          grid-class="grid-cols-1"
+          :pending="pending"
+          empty-icon="i-lucide-git-fork"
+          empty-title="Belum ada silsilah"
+          empty-description="Pohon keluarga yang baru dibuat akan tampil di sini."
+        >
+          <template #item="{ item: family }">
+            <UCard as="article" :ui="{ body: 'flex flex-wrap items-start justify-between gap-3 sm:px-4 sm:py-3' }">
+              <div class="min-w-0">
+                <h3 class="font-medium wrap-anywhere text-highlighted">{{ family.name }}</h3>
+                <p class="text-sm wrap-anywhere text-muted">/{{ family.slug }}</p>
+                <p v-if="family.ownerName || family.ownerEmail" class="mt-1 text-sm wrap-anywhere text-muted">
+                  Pemilik {{ family.ownerName || family.ownerEmail }}
+                </p>
+              </div>
+              <time :datetime="family.createdAt" class="text-sm text-muted">{{ formatDate(family.createdAt) }}</time>
+            </UCard>
+          </template>
+        </PaginatedCards>
+      </section>
     </div>
   </div>
 </template>
