@@ -414,3 +414,16 @@ export const rolePermissions = pgTable('role_permissions', {
 }, (table) => [
   unique('role_permissions_role_permission_unique').on(table.roleId, table.permissionId)
 ])
+
+export const familyShareLinks = pgTable('family_share_links', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  familyId: uuid('family_id').notNull().references(() => families.id, { onDelete: 'cascade' }),
+  token: varchar('token', { length: 64 }).notNull(),
+  createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+  expiresAt: timestamp('expires_at', { mode: 'date' }),
+  revokedAt: timestamp('revoked_at', { mode: 'date' }),
+  createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow()
+}, table => [
+  uniqueIndex('family_share_links_token_idx').on(table.token),
+  index('family_share_links_family_id_idx').on(table.familyId)
+])

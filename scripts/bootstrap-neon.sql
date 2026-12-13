@@ -1,6 +1,6 @@
--- Inisialisasi database Neon kosong hingga migrasi 0004.
+-- Inisialisasi database Neon kosong hingga migrasi 0005.
 -- Isi admin_email dan admin_password_hash di blok "Super admin pertama" sebelum menjalankan seluruh file.
--- Buat hash di root repo menggunakan hashPassword dari better-auth/crypto.
+-- admin_password_hash menerima hash scrypt Better Auth atau bcrypt $2a$, $2b$, atau $2y$.
 -- Jalankan seluruh file sekaligus agar skema, role, dan akun dibuat dalam satu transaksi.
 
 BEGIN;
@@ -405,7 +405,23 @@ ALTER TABLE "donations" DROP COLUMN "payment_provider";
 ALTER TABLE "donations" DROP COLUMN "payment_reference";
 DROP TYPE "public"."donation_status";
 
--- Riwayat ini sesuai dengan file migrasi sumber agar Drizzle bisa melanjutkan dari 0004.
+-- Drizzle migration 0005_absent_bedlam
+CREATE TABLE "family_share_links" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"family_id" uuid NOT NULL,
+	"token" varchar(64) NOT NULL,
+	"created_by" text,
+	"expires_at" timestamp,
+	"revoked_at" timestamp,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);
+
+ALTER TABLE "family_share_links" ADD CONSTRAINT "family_share_links_family_id_families_id_fk" FOREIGN KEY ("family_id") REFERENCES "public"."families"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "family_share_links" ADD CONSTRAINT "family_share_links_created_by_user_id_fk" FOREIGN KEY ("created_by") REFERENCES "public"."user"("id") ON DELETE set null ON UPDATE no action;
+CREATE UNIQUE INDEX "family_share_links_token_idx" ON "family_share_links" USING btree ("token");
+CREATE INDEX "family_share_links_family_id_idx" ON "family_share_links" USING btree ("family_id");
+
+-- Riwayat ini sesuai dengan file migrasi sumber agar Drizzle bisa melanjutkan dari 0005.
 CREATE SCHEMA IF NOT EXISTS drizzle;
 
 CREATE TABLE drizzle.__drizzle_migrations (
@@ -420,7 +436,8 @@ VALUES
   ('53f8eaea20d9477f680a5e2f6a8d77674aa6f3f0df1d79dbc8e7d47dc3bcca61', 1782566865445),
   ('df73e7a6ec8833a9188da7dc2ce36946acc1bde076b7db11837c187bdcf9317d', 1782599122539),
   ('1f2fa48cfd8745a5e80b804f82b27c31281ba0a1d3e8f23ae2aba6025da8a6d3', 1783254098081),
-  ('370a8f8ce112f4143bbd424ebd5d90e75ed5e49a8283bbb9f26f67a67fe4fb11', 1797140520594);
+  ('370a8f8ce112f4143bbd424ebd5d90e75ed5e49a8283bbb9f26f67a67fe4fb11', 1797140520594),
+  ('d12cb9f6b9fe6beff0cfdc0c62f3f30f9c2912c30ce069b6dd25000f67c19727', 1797141492061);
 
 -- Super admin pertama
 DO $$
@@ -435,8 +452,9 @@ BEGIN
     RAISE EXCEPTION 'Isi admin_email dengan alamat email super admin.';
   END IF;
 
-  IF admin_password_hash !~ '^[0-9a-f]{32}:[0-9a-f]{128}$' THEN
-    RAISE EXCEPTION 'Isi admin_password_hash dengan hasil hashPassword dari Better Auth.';
+  IF admin_password_hash !~ '^[0-9a-f]{32}:[0-9a-f]{128}$'
+    AND admin_password_hash !~ '^[$]2[aby][$](0[4-9]|[12][0-9]|3[01])[$][./A-Za-z0-9]{53}$' THEN
+    RAISE EXCEPTION 'Isi admin_password_hash dengan hash scrypt Better Auth atau bcrypt yang valid.';
   END IF;
 
   INSERT INTO roles (name, description)

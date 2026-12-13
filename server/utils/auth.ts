@@ -1,5 +1,7 @@
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { hashPassword, verifyPassword } from 'better-auth/crypto'
+import { compare, truncates } from 'bcryptjs'
 import { db } from './db'
 import { assignDefaultUserRole } from './defaultUserRole'
 
@@ -35,7 +37,17 @@ export const auth = betterAuth({
     : undefined,
   emailAndPassword: {
     enabled: true,
-    disableSignUp: true
+    disableSignUp: true,
+    password: {
+      hash: hashPassword,
+      async verify({ hash, password }) {
+        if (/^\$2[aby]\$/.test(hash)) {
+          return !truncates(password) && compare(password, hash)
+        }
+
+        return verifyPassword({ hash, password })
+      }
+    }
   },
   emailVerification: {
     sendOnSignUp: true,

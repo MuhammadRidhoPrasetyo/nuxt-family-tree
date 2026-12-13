@@ -30,6 +30,7 @@ const props = withDefaults(defineProps<{
   variant?: NodeViewMode
   settings?: Partial<NodeSettings>
   relationLabel?: string
+  readOnly?: boolean
   preview?: boolean
 }>(), {
   variant: 'CLASSIC_CARD',
@@ -137,7 +138,7 @@ const memorialQuote = computed(() => props.member.bio || 'A life that touches ot
 
       <div class="flex items-center justify-between border-t border-zinc-200 bg-zinc-50 px-4 py-2 dark:border-zinc-800 dark:bg-zinc-900">
         <span class="truncate text-[11px] font-bold uppercase tracking-wide text-zinc-500">{{ relationText }}</span>
-        <UIcon name="i-lucide-pencil" class="size-4 text-zinc-500" />
+        <UIcon v-if="!readOnly" name="i-lucide-pencil" class="size-4 text-zinc-500" />
       </div>
     </div>
 
