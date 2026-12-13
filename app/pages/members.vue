@@ -6,12 +6,10 @@ definePageMeta({
 
 useSeoMeta({ title: 'Anggota Keluarga' })
 
-// Mock members data since backend members API is not yet built
-const members = ref([
-  { id: '1', fullName: 'Budi Santoso', nickname: 'Budi', gender: 'MALE', birthPlace: 'Jakarta', birthDate: '1980-05-12', isAlive: true, occupation: 'Software Engineer', relation: 'Kepala Keluarga' },
-  { id: '2', fullName: 'Siti Aminah', nickname: 'Siti', gender: 'FEMALE', birthPlace: 'Bandung', birthDate: '1983-09-20', isAlive: true, occupation: 'Teacher', relation: 'Istri' },
-  { id: '3', fullName: 'Roni Santoso', nickname: 'Roni', gender: 'MALE', birthPlace: 'Jakarta', birthDate: '2010-11-05', isAlive: true, occupation: 'Pelajar', relation: 'Anak Kandung' }
-])
+const { data, pending, error, refresh } = await useFetch('/api/members')
+const members = computed(() => data.value?.members ?? [])
+
+const dateFormatter = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long', timeZone: 'UTC' })
 
 const genderLabel: Record<string, string> = {
   MALE: 'Laki-laki',
@@ -32,16 +30,25 @@ const genderLabel: Record<string, string> = {
         </p>
       </div>
 
-      <UButton icon="i-lucide-plus" disabled>
-        Tambah Anggota
+      <UButton to="/families" icon="i-lucide-git-fork">
+        Daftar Keluarga
       </UButton>
     </div>
 
     <UCard>
-      <div v-if="!members.length" class="flex min-h-64 flex-col items-center justify-center text-center">
+      <div v-if="pending" class="space-y-3" aria-label="Memuat anggota keluarga" aria-busy="true">
+        <USkeleton v-for="item in 3" :key="item" class="h-16 w-full" />
+      </div>
+
+      <div v-else-if="error" class="flex min-h-64 flex-col items-center justify-center gap-3 text-center" role="alert">
+        <p class="text-sm text-muted">Daftar anggota gagal dimuat.</p>
+        <UButton color="neutral" variant="outline" @click="refresh()">Coba Lagi</UButton>
+      </div>
+
+      <div v-else-if="!members.length" class="flex min-h-64 flex-col items-center justify-center text-center">
         <UIcon name="i-lucide-users" class="mb-3 size-10 text-muted" />
         <h2 class="text-lg font-semibold text-highlighted">Belum ada anggota</h2>
-        <p class="mt-1 max-w-md text-sm text-muted">Mulai tambahkan anggota keluarga melalui visualisasi tree atau menu edit keluarga.</p>
+        <p class="mt-1 max-w-md text-sm text-muted">Buka daftar keluarga untuk melihat pohon silsilah dan menambahkan anggota.</p>
       </div>
 
       <div v-else class="divide-y divide-default">
@@ -51,23 +58,22 @@ const genderLabel: Record<string, string> = {
           class="flex flex-col gap-4 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
         >
           <div>
-            <div class="flex items-center gap-2">
-              <h2 class="font-semibold text-highlighted">{{ member.fullName }} ({{ member.nickname }})</h2>
-              <UBadge variant="subtle" color="primary">{{ member.relation }}</UBadge>
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="font-semibold text-highlighted">{{ member.fullName }}<template v-if="member.nickname"> ({{ member.nickname }})</template></h2>
+              <UBadge variant="subtle" color="primary">{{ member.familyName }}</UBadge>
             </div>
             <div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
-              <span>Gander: {{ genderLabel[member.gender] }}</span>
-              <span>Tempat/Tgl Lahir: {{ member.birthPlace }}, {{ member.birthDate }}</span>
-              <span>Pekerjaan: {{ member.occupation }}</span>
+              <span>{{ genderLabel[member.gender] }}</span>
+              <span v-if="member.birthPlace || member.birthDate">
+                Lahir {{ [member.birthPlace, member.birthDate && dateFormatter.format(new Date(member.birthDate))].filter(Boolean).join(', ') }}
+              </span>
+              <span v-if="member.occupation">{{ member.occupation }}</span>
             </div>
           </div>
 
-          <div class="flex shrink-0 gap-2">
-            <UButton icon="i-lucide-pencil" color="neutral" variant="outline" size="sm" disabled>
-              Edit
-            </UButton>
-            <UButton icon="i-lucide-trash-2" color="error" variant="outline" size="sm" disabled>
-              Hapus
+          <div class="shrink-0">
+            <UButton :to="`/families/${member.familyId}`" icon="i-lucide-git-fork" color="neutral" variant="outline" size="sm">
+              Buka Pohon
             </UButton>
           </div>
         </div>
