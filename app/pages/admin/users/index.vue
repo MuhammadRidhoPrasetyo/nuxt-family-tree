@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { FormSubmitEvent } from '@nuxt/ui'
-import { createUserSchema } from '#shared/utils/create-user'
+import { createUserSchema, updateUserSchema } from '#shared/utils/create-user'
 
 definePageMeta({
   layout: 'admin',
@@ -15,7 +15,7 @@ type User = {
   email: string
   emailVerified: boolean
   image: string | null
-  role: 'USER' | 'ADMIN'
+  role: 'USER' | 'ADMIN' | 'SUPER_ADMIN'
   status: 'ACTIVE' | 'SUSPENDED' | 'DELETED'
   createdAt: string
 }
@@ -26,37 +26,83 @@ const { data, pending, error, refresh } = await useLazyFetch<{ users: User[] }>(
 })
 
 const toast = useToast()
-const creatingUser = ref(false)
-const createUserOpen = ref(false)
-const emptyForm = () => ({ name: '', email: '', password: '' })
-const form = ref(emptyForm())
+const currentUser = useCurrentUser()
+const savingUser = ref(false)
+const deletingId = ref<string | null>(null)
+const userFormOpen = ref(false)
+const editingUser = ref<User | null>(null)
+const form = ref({ name: '', email: '', password: '' })
+let formTrigger: HTMLElement | null = null
 
-watch(createUserOpen, (open) => {
-  if (!open) form.value = emptyForm()
+watch(userFormOpen, (open) => {
+  if (!open) form.value.password = ''
 })
 
-const createUser = async ({ data }: FormSubmitEvent<typeof form.value>) => {
-  if (creatingUser.value) return
-  creatingUser.value = true
+const modalContent = {
+  onCloseAutoFocus(event: Event) {
+    if (formTrigger?.isConnected) {
+      event.preventDefault()
+      formTrigger.focus()
+    }
+    formTrigger = null
+  }
+}
+
+const openUserForm = (event: MouseEvent, user: User | null = null) => {
+  formTrigger = event.currentTarget as HTMLElement
+  editingUser.value = user
+  form.value = { name: user?.name ?? '', email: user?.email ?? '', password: '' }
+  userFormOpen.value = true
+}
+
+const showUserError = (error: unknown, title: string) => {
+  const response = error as { data?: { message?: string } } | null
+  toast.add({ title, description: response?.data?.message || 'Silakan coba lagi.', color: 'error' })
+}
+
+const saveUser = async ({ data }: FormSubmitEvent<{ name: string; email: string; password?: string }>) => {
+  if (savingUser.value) return
+  const user = editingUser.value
+  savingUser.value = true
 
   try {
-    await $fetch('/api/admin/users', {
-      method: 'POST',
-      body: data,
-      credentials: 'include'
-    })
-    createUserOpen.value = false
-    toast.add({ title: 'Pengguna berhasil ditambahkan', color: 'success' })
+    if (user) {
+      const { user: updatedUser } = await $fetch(`/api/admin/users/${encodeURIComponent(user.id)}`, {
+        method: 'PATCH',
+        body: { name: data.name, email: data.email },
+        credentials: 'include'
+      })
+      if (currentUser.value?.id === updatedUser.id) {
+        currentUser.value = { ...currentUser.value, ...updatedUser }
+      }
+    } else {
+      await $fetch('/api/admin/users', { method: 'POST', body: data, credentials: 'include' })
+    }
+    userFormOpen.value = false
+    toast.add({ title: user ? 'Pengguna berhasil diperbarui' : 'Pengguna berhasil ditambahkan', color: 'success' })
     await refresh()
   } catch (error) {
-    const response = error as { data?: { message?: string } } | null
-    toast.add({
-      title: 'Gagal menambahkan pengguna',
-      description: response?.data?.message || 'Silakan coba lagi.',
-      color: 'error'
-    })
+    showUserError(error, user ? 'Gagal memperbarui pengguna' : 'Gagal menambahkan pengguna')
   } finally {
-    creatingUser.value = false
+    savingUser.value = false
+  }
+}
+
+const canManageUser = (user: User) => user.status !== 'DELETED'
+  && (user.role !== 'SUPER_ADMIN' || currentUser.value?.role === 'SUPER_ADMIN')
+
+const removeUser = async (user: User) => {
+  if (deletingId.value || !confirm(`Hapus akun ${user.name} (${user.email})? Pengguna ini tidak akan bisa masuk lagi.`)) return
+  deletingId.value = user.id
+
+  try {
+    await $fetch(`/api/admin/users/${encodeURIComponent(user.id)}`, { method: 'DELETE', credentials: 'include' })
+    toast.add({ title: 'Pengguna berhasil dihapus', color: 'success' })
+    await refresh()
+  } catch (error) {
+    showUserError(error, 'Gagal menghapus pengguna')
+  } finally {
+    deletingId.value = null
   }
 }
 
@@ -69,7 +115,8 @@ const filterKey = computed(() => `${selectedRole.value}:${searchTerm.value}`)
 const roleFilterItems = [
   { label: 'Semua peran', value: 'ALL' },
   { label: 'User', value: 'USER' },
-  { label: 'Admin', value: 'ADMIN' }
+  { label: 'Admin', value: 'ADMIN' },
+  { label: 'Super Admin', value: 'SUPER_ADMIN' }
 ]
 
 const filteredUsers = computed(() => {
@@ -82,7 +129,8 @@ const filteredUsers = computed(() => {
 
 const roleBadgeColor = {
   USER: 'neutral',
-  ADMIN: 'primary'
+  ADMIN: 'primary',
+  SUPER_ADMIN: 'primary'
 } as const
 
 const statusBadgeColor = {
@@ -113,20 +161,21 @@ const formatDate = (dateStr: string) => {
     <header class="flex flex-wrap items-center justify-between gap-4">
       <div>
         <h1 class="text-3xl font-semibold tracking-tight text-highlighted">Pengguna</h1>
-        <p class="mt-1 text-sm text-muted">Lihat peran, status akun, dan verifikasi email setiap pengguna.</p>
+        <p class="mt-1 text-sm text-muted">Kelola akun pengguna dan lihat status verifikasi email.</p>
       </div>
 
-      <UModal
-        v-model:open="createUserOpen"
-        title="Tambah Pengguna"
-        description="Akun baru mendapat peran User."
-        :dismissible="!creatingUser"
-        :close="!creatingUser"
-      >
-        <UButton icon="i-lucide-user-plus" size="lg">Tambah Pengguna</UButton>
+      <UButton icon="i-lucide-user-plus" size="lg" aria-haspopup="dialog" @click="openUserForm($event)">Tambah Pengguna</UButton>
 
+      <UModal
+        v-model:open="userFormOpen"
+        :title="editingUser ? 'Edit Pengguna' : 'Tambah Pengguna'"
+        :description="editingUser ? 'Alamat email baru perlu diverifikasi kembali.' : 'Akun baru mendapat peran User.'"
+        :dismissible="!savingUser"
+        :close="!savingUser"
+        :content="modalContent"
+      >
         <template #body>
-          <UForm :schema="createUserSchema" :state="form" class="space-y-4" @submit="createUser">
+          <UForm :schema="editingUser ? updateUserSchema : createUserSchema" :state="form" class="space-y-4" @submit="saveUser">
             <UFormField label="Nama" name="name" required>
               <UInput v-model="form.name" autocomplete="name" class="w-full" />
             </UFormField>
@@ -135,15 +184,15 @@ const formatDate = (dateStr: string) => {
               <UInput v-model="form.email" type="email" autocomplete="email" class="w-full" />
             </UFormField>
 
-            <UFormField label="Kata Sandi" name="password" required>
+            <UFormField v-if="!editingUser" label="Kata Sandi" name="password" required>
               <UInput v-model="form.password" type="password" autocomplete="new-password" class="w-full" />
             </UFormField>
 
             <div class="flex justify-end gap-2">
-              <UButton type="button" color="neutral" variant="outline" :disabled="creatingUser" @click="createUserOpen = false">
+              <UButton type="button" color="neutral" variant="outline" :disabled="savingUser" @click="userFormOpen = false">
                 Batal
               </UButton>
-              <UButton type="submit" :loading="creatingUser">Buat Akun</UButton>
+              <UButton type="submit" :loading="savingUser">{{ editingUser ? 'Simpan Perubahan' : 'Buat Akun' }}</UButton>
             </div>
           </UForm>
         </template>
@@ -168,7 +217,7 @@ const formatDate = (dateStr: string) => {
       @retry="refresh()"
     >
       <template #item="{ item: user }">
-        <UCard as="article" class="h-full" :ui="{ body: 'space-y-4 sm:p-5' }">
+        <UCard as="article" class="flex h-full flex-col" :ui="{ body: 'flex-1 space-y-4 sm:p-5', footer: 'flex flex-wrap items-center gap-2 px-4 py-2 sm:px-5' }">
           <div class="flex items-start gap-3">
             <UAvatar :src="user.image ?? undefined" :alt="user.name" size="lg" aria-hidden="true" />
             <div class="min-w-0">
@@ -190,6 +239,34 @@ const formatDate = (dateStr: string) => {
               <dd><time :datetime="user.createdAt">{{ formatDate(user.createdAt) }}</time></dd>
             </div>
           </dl>
+
+          <template v-if="canManageUser(user)" #footer>
+            <UButton
+              color="neutral"
+              variant="ghost"
+              icon="i-lucide-pencil"
+              aria-haspopup="dialog"
+              :aria-label="`Edit pengguna ${user.name}`"
+              :disabled="deletingId === user.id"
+              class="min-h-11"
+              @click="openUserForm($event, user)"
+            >
+              Edit
+            </UButton>
+            <UButton
+              v-if="user.id !== currentUser?.id"
+              color="error"
+              variant="ghost"
+              icon="i-lucide-trash-2"
+              :aria-label="`Hapus pengguna ${user.name}`"
+              :disabled="deletingId !== null"
+              :loading="deletingId === user.id"
+              class="min-h-11"
+              @click="removeUser(user)"
+            >
+              Hapus
+            </UButton>
+          </template>
         </UCard>
       </template>
     </PaginatedCards>

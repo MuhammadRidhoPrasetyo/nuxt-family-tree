@@ -1,4 +1,4 @@
-import { eq, and, isNull } from 'drizzle-orm'
+import { eq, and, isNull, ne } from 'drizzle-orm'
 import { z } from 'zod'
 import { familyUserRoles, user, invitations, families } from '../../../database/schema'
 import { db } from '../../../utils/db'
@@ -66,7 +66,7 @@ export default defineEventHandler(async (event) => {
   const [targetUser] = await db
     .select()
     .from(user)
-    .where(eq(user.email, body.email))
+    .where(and(eq(user.email, body.email), ne(user.status, 'DELETED')))
     .limit(1)
 
   if (!targetUser) {

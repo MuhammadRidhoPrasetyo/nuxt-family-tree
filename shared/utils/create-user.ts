@@ -11,3 +11,5 @@ export const createUserSchema = z.object({
     .min(8, 'Kata sandi minimal 8 karakter.')
     .max(128, 'Kata sandi maksimal 128 karakter.')
 })
+
+export const updateUserSchema = createUserSchema.pick({ name: true, email: true })

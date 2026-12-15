@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, ne } from 'drizzle-orm'
 import { z } from 'zod'
 import { user } from '../../database/schema'
 import { db } from '../../utils/db'
@@ -21,7 +21,7 @@ export default defineEventHandler(async (event) => {
       image: user.image
     })
     .from(user)
-    .where(eq(user.email, query.email))
+    .where(and(eq(user.email, query.email), ne(user.status, 'DELETED')))
     .limit(1)
 
   return ok({ user: foundUser || null })

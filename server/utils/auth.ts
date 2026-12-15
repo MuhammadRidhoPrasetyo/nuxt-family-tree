@@ -1,7 +1,10 @@
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { APIError } from 'better-auth/api'
 import { hashPassword, verifyPassword } from 'better-auth/crypto'
 import { compare, truncates } from 'bcryptjs'
+import { eq } from 'drizzle-orm'
+import { user } from '../database/schema'
 import { db } from './db'
 import { assignDefaultUserRole } from './defaultUserRole'
 import type { H3Event } from 'h3'
@@ -78,6 +81,20 @@ function createAuth(event: H3Event) {
       user: {
         create: {
           after: user => assignDefaultUserRole(db, user.id)
+        }
+      },
+      session: {
+        create: {
+          async before(session) {
+            const [accountUser] = await db.select({ status: user.status })
+              .from(user)
+              .where(eq(user.id, session.userId))
+              .limit(1)
+
+            if (accountUser?.status === 'DELETED') {
+              throw new APIError('FORBIDDEN', { message: 'Akun pengguna sudah dihapus.' })
+            }
+          }
         }
       }
     }
