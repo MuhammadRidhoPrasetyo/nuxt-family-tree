@@ -376,6 +376,17 @@ export const auditLogs = pgTable('audit_logs', {
   createdAt: timestamp('created_at', { mode: 'date' }).notNull().defaultNow()
 })
 
+export const familyTreeSaves = pgTable('family_tree_saves', {
+  id: uuid('id').primaryKey(),
+  familyId: uuid('family_id').notNull().references(() => families.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+  fingerprint: text('fingerprint').notNull(),
+  version: bigint('version', { mode: 'number' }).notNull()
+}, table => [
+  index('family_tree_saves_family_id_idx').on(table.familyId),
+  index('family_tree_saves_user_id_idx').on(table.userId)
+])
+
 export const roles = pgTable('roles', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: varchar('name', { length: 50 }).notNull().unique(),

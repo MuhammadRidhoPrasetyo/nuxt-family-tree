@@ -50,6 +50,13 @@
       "when": 1797147977438,
       "tag": "0006_family_tree_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797338161843,
+      "tag": "0007_family_tree_edits",
+      "breakpoints": true
     }
   ]
 }

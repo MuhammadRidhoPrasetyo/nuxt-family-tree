@@ -70,6 +70,7 @@ export default defineEventHandler(async (event) => {
   const user = await requireCurrentUser(event)
   const familyId = getRouterParam(event, 'id')
   const treeOnly = getQuery(event).view === 'tree'
+  if (treeOnly) setHeader(event, 'cache-control', 'private, no-store')
 
   if (!familyId) {
     throw createError({
@@ -89,6 +90,7 @@ export default defineEventHandler(async (event) => {
         ownerUserId: families.ownerUserId
       },
       role: familyUserRoles.role,
+      version: families.treeVersion,
       privacy: privacySettings
     })
     .from(families)
@@ -248,7 +250,7 @@ export default defineEventHandler(async (event) => {
   }
 
   return {
-    ...(treeOnly ? { family } : {}),
+    ...(treeOnly ? { family, role, version: context.version } : {}),
     members,
     relations,
     marriages: marriageList,

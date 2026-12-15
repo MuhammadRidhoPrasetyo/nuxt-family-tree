@@ -3,6 +3,9 @@ import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import { VueFlow, Handle, Position } from '@vue-flow/core'
+import type { NodeChange, NodeDragEvent } from '@vue-flow/core'
+import { memberProfileSchema, relationMemberIds, type MemberProfile, type NewRelation, type NodeViewMode, type TreeEdit } from '#shared/utils/familyTreeEdit'
+import { changedMemberFields, emptyTreeDraft, recordTreePosition, removeTreeDraftMember, type TreePosition } from '~/utils/familyTreeDraft'
 import FamilyTreeNode from '~/components/family-tree/FamilyTreeNode.vue'
 
 definePageMeta({
@@ -21,7 +24,6 @@ type Family = {
   ownerUserId: string
 }
 
-type NodeViewMode = 'CLASSIC_CARD' | 'COMPACT_MINIMAL' | 'DETAILED_PROFILE' | 'MEMORIAL_STYLE'
 type TreeNodeSettings = {
   showPhotos: boolean
   showBirthDates: boolean
@@ -44,7 +46,28 @@ const defaultTreePreferences: TreePreferences = {
   colorByGender: true
 }
 
-const { data: treeData, error, refresh: refreshTree } = await useFetch<any>(`/api/families/${route.params.id}/members`, {
+type TreeMember = Partial<MemberProfile> & {
+  id: string
+  fullName: string
+  positionX?: number | null
+  positionY?: number | null
+}
+type ParentLink = Omit<Extract<NewRelation, { type: 'PARENT_CHILD' }>, 'type'> & { id: string }
+type PartnerLink = Omit<Extract<NewRelation, { type: 'MARRIAGE' }>, 'type'> & { id: string }
+type TreeData = {
+  family: Family
+  role: 'OWNER' | 'ADMIN' | 'EDITOR' | 'VIEWER'
+  version: number
+  members: TreeMember[]
+  relations: ParentLink[]
+  marriages: PartnerLink[]
+  preferences: TreePreferences
+  nodePreferences: NodePreference[]
+}
+type DraftPhoto = { file: File, url: string, stagedUrl?: string }
+
+const familyApi = `/api/families/${route.params.id}`
+const { data: treeData, error } = await useFetch<TreeData>(`${familyApi}/members`, {
   credentials: 'include',
   query: { view: 'tree' }
 })
@@ -66,8 +89,6 @@ useSeoMeta({
 const nodes = ref<any[]>([])
 const edges = ref<any[]>([])
 const selectedNodePreferenceMode = ref<NodeViewMode | 'INHERIT'>('INHERIT')
-const savingNodePreference = ref(false)
-const nodePreferences = ref<NodePreference[]>([])
 const exportingTree = ref(false)
 
 const treePreferences = reactive<TreePreferences>({ ...defaultTreePreferences })
@@ -80,11 +101,64 @@ const nodePreferenceModeItems = [
   { label: 'Memorial Style', value: 'MEMORIAL_STYLE' }
 ]
 
-const nodePreferenceMap = computed(() => {
-  const map = new Map<string, NodePreference>()
-  nodePreferences.value.forEach((preference: NodePreference) => {
-    map.set(preference.memberId, preference)
+const editing = ref(false)
+const savingTree = ref(false)
+const saveError = ref('')
+const treeConflict = ref(false)
+const reviewingLatest = ref(false)
+const loadingLatest = ref(false)
+const pendingSave = shallowRef<TreeEdit>()
+const draft = ref(emptyTreeDraft())
+const draftPhotos = new Map<string, DraftPhoto>()
+const originalPositions = new Map<string, TreePosition>()
+const memberDetails = new Map<string, MemberProfile>()
+
+const canEdit = computed(() => ['OWNER', 'ADMIN', 'EDITOR'].some(role => role === treeData.value?.role))
+const canChangeTree = computed(() => canEdit.value && editing.value && !savingTree.value && !pendingSave.value && !treeConflict.value)
+const hasChanges = computed(() => Object.values(draft.value).some(changes => changes.size > 0))
+const showDraft = computed(() => editing.value && !reviewingLatest.value)
+
+const treeMembers = computed(() => {
+  const members = treeData.value?.members ?? []
+  if (!showDraft.value) return members
+  const { created, updated, removed, positions } = draft.value
+  return [
+    ...members.filter(member => !removed.has(member.id)).map(member => ({ ...member, ...updated.get(member.id) })),
+    ...Array.from(created, ([id, profile]) => ({ id, ...profile }))
+  ].map((member) => {
+    const point = positions.get(member.id)
+    return point ? { ...member, positionX: point.x, positionY: point.y } : member
   })
+})
+
+const treeRelations = computed(() => {
+  const relations = treeData.value?.relations ?? []
+  if (!showDraft.value) return relations
+  const { relations: drafted, removed } = draft.value
+  return [
+    ...relations.filter(link => !removed.has(link.parentId) && !removed.has(link.childId)),
+    ...Array.from(drafted, ([id, link]) => ({ ...link, id })).filter(link => link.type === 'PARENT_CHILD')
+  ]
+})
+
+const treeMarriages = computed(() => {
+  const marriages = treeData.value?.marriages ?? []
+  if (!showDraft.value) return marriages
+  const { relations: drafted, removed } = draft.value
+  return [
+    ...marriages.filter(link => !removed.has(link.partner1Id) && !removed.has(link.partner2Id)),
+    ...Array.from(drafted, ([id, link]) => ({ ...link, id })).filter(link => link.type === 'MARRIAGE')
+  ]
+})
+
+const nodePreferenceMap = computed(() => {
+  const map = new Map(treeData.value?.nodePreferences.map(preference => [preference.memberId, preference]))
+  if (showDraft.value) {
+    for (const [memberId, mode] of draft.value.preferences) {
+      if (mode === null) map.delete(memberId)
+      else map.set(memberId, { ...map.get(memberId), memberId, nodeViewMode: mode })
+    }
+  }
   return map
 })
 
@@ -120,39 +194,30 @@ const getRelationLabel = (memberId: string, relations: any[]) => {
 }
 
 const generateTreeLayout = () => {
-  if (!treeData.value) return
-
-  const members = treeData.value.members || []
-  const relations = treeData.value.relations || []
-  const marriages = treeData.value.marriages || []
-
-  const { nodes: mappedNodes, edges: mappedEdges } = buildFamilyTreeLayout(members, relations, marriages, getEffectiveNodeConfig, getRelationLabel)
-
+  const { nodes: mappedNodes, edges: mappedEdges } = buildFamilyTreeLayout(
+    treeMembers.value, treeRelations.value, treeMarriages.value, getEffectiveNodeConfig, getRelationLabel
+  )
+  if (showDraft.value) {
+    for (const node of mappedNodes) {
+      if (!originalPositions.has(node.id)) originalPositions.set(node.id, { ...node.position })
+    }
+  }
   nodes.value = mappedNodes
   edges.value = mappedEdges
 }
 
-watch(treeData, () => {
-  applyTreePreferencesFromResponse()
-  nodePreferences.value = [...(treeData.value?.nodePreferences || [])]
-  generateTreeLayout()
-}, { immediate: true })
+watch(treeData, applyTreePreferencesFromResponse, { immediate: true })
+watch(treePreferences, generateTreeLayout)
+watch(treeData, generateTreeLayout, { immediate: true })
 
-watch(treePreferences, () => {
-  generateTreeLayout()
-})
-
-// Slideover state & form
 const isSlideoverOpen = ref(false)
 const selectedNodeId = ref<string | null>(null)
-const savingMember = ref(false)
-const uploadingPhoto = ref(false)
 const loadingMember = ref(false)
 const memberLoadError = ref('')
 let memberController: AbortController | undefined
 let memberOpenRequest = 0
-let photoUploadRequest = 0
-const stagedPhoto = shallowRef<{ url: string, preview: string }>()
+const formPhoto = shallowRef<DraftPhoto>()
+const fileInputRef = ref<HTMLInputElement | null>(null)
 
 const tabs = [
   { label: 'Dasar', slot: 'basic' },
@@ -161,352 +226,386 @@ const tabs = [
   { label: 'Lainnya', slot: 'extra' }
 ]
 
-const memberForm = reactive({
-  fullName: '',
-  nickname: '',
-  gender: 'UNKNOWN',
-  occupation: '',
-  education: '',
-  religion: '',
-  birthPlace: '',
-  birthDate: '',
-  isAlive: true,
-  deathPlace: '',
-  deathDate: '',
-  phone: '',
-  email: '',
-  address: '',
-  bio: '',
-  notesPrivate: '',
-  photoUrl: ''
-})
-
-const memberPhotoPreview = computed(() => stagedPhoto.value?.url === memberForm.photoUrl
-  ? stagedPhoto.value.preview
-  : memberForm.photoUrl)
-
-const clearPhotoPreview = () => {
-  if (stagedPhoto.value) URL.revokeObjectURL(stagedPhoto.value.preview)
-  stagedPhoto.value = undefined
+const emptyProfile: MemberProfile = {
+  fullName: '', nickname: '', gender: 'UNKNOWN', occupation: '', education: '', religion: '',
+  birthPlace: '', birthDate: '', isAlive: true, deathPlace: '', deathDate: '', phone: '',
+  email: '', address: '', bio: '', notesPrivate: '', photoUrl: ''
 }
-watch(() => memberForm.photoUrl, url => {
-  if (stagedPhoto.value?.url !== url) clearPhotoPreview()
+const memberForm = reactive({ ...emptyProfile })
+const originalForm = shallowRef<MemberProfile>(emptyProfile)
+const formHasChanges = computed(() => canChangeTree.value && isSlideoverOpen.value
+  && !loadingMember.value && !memberLoadError.value
+  && Object.keys(changedMemberFields(originalForm.value, memberForm)).length > 0)
+const memberPhotoPreview = computed(() => memberForm.photoUrl)
+const memberPhotoLink = computed({
+  get: () => memberForm.photoUrl.startsWith('blob:') ? '' : memberForm.photoUrl,
+  set: (url: string) => { memberForm.photoUrl = url }
 })
-onBeforeUnmount(() => {
-  memberOpenRequest++
-  memberController?.abort()
-  photoUploadRequest++
-  clearPhotoPreview()
-})
-
 const genderItems = [
   { label: 'Laki-laki', value: 'MALE' },
   { label: 'Perempuan', value: 'FEMALE' },
   { label: 'Tidak Diketahui', value: 'UNKNOWN' }
 ]
 
+type LoadedMember = { [Key in keyof MemberProfile]?: MemberProfile[Key] | null }
+
+const normalizeProfile = (member: LoadedMember): MemberProfile => {
+  const values = Object.fromEntries(Object.keys(emptyProfile)
+    .filter(key => member[key as keyof MemberProfile] != null)
+    .map(key => [key, member[key as keyof MemberProfile]]))
+  return {
+    ...emptyProfile,
+    ...values,
+    birthDate: member.birthDate?.slice(0, 10) ?? '',
+    deathDate: member.deathDate?.slice(0, 10) ?? ''
+  }
+}
+
+const clearFormPhoto = () => {
+  if (formPhoto.value) URL.revokeObjectURL(formPhoto.value.url)
+  formPhoto.value = undefined
+}
+
 const resetForm = () => {
   memberOpenRequest++
   memberController?.abort()
   loadingMember.value = false
   memberLoadError.value = ''
-  photoUploadRequest++
-  uploadingPhoto.value = false
-  clearPhotoPreview()
+  clearFormPhoto()
   selectedNodeId.value = null
-  memberForm.fullName = ''
-  memberForm.nickname = ''
-  memberForm.gender = 'UNKNOWN'
-  memberForm.occupation = ''
-  memberForm.education = ''
-  memberForm.religion = ''
-  memberForm.birthPlace = ''
-  memberForm.birthDate = ''
-  memberForm.isAlive = true
-  memberForm.deathPlace = ''
-  memberForm.deathDate = ''
-  memberForm.phone = ''
-  memberForm.email = ''
-  memberForm.address = ''
-  memberForm.bio = ''
-  memberForm.notesPrivate = ''
-  memberForm.photoUrl = ''
+  originalForm.value = emptyProfile
+  Object.assign(memberForm, emptyProfile)
+}
+
+const setMemberPanelOpen = (open: boolean) => {
+  if (!open && formHasChanges.value && !confirm('Tutup formulir tanpa menerapkan perubahan ke draf?')) return
+  isSlideoverOpen.value = open
+  if (!open) resetForm()
 }
 
 const openCreateMode = () => {
+  if (!canChangeTree.value) return
   resetForm()
   isSlideoverOpen.value = true
 }
 
+const openMemberForm = (id: string, profile: MemberProfile) => {
+  originalForm.value = profile
+  Object.assign(memberForm, profile)
+  selectedNodePreferenceMode.value = nodePreferenceMap.value.get(id)?.nodeViewMode ?? 'INHERIT'
+}
+
 const onNodeClick = async ({ node }: { node: { id: string } }) => {
-  if (savingMember.value) return
+  if (savingTree.value) return
   resetForm()
   selectedNodeId.value = node.id
   isSlideoverOpen.value = true
+  const created = showDraft.value ? draft.value.created.get(node.id) : undefined
+  const cached = showDraft.value ? memberDetails.get(node.id) : undefined
+  if (created || cached) {
+    openMemberForm(node.id, created ?? { ...cached!, ...draft.value.updated.get(node.id) })
+    return
+  }
+
   loadingMember.value = true
   const request = ++memberOpenRequest
   const controller = new AbortController()
   memberController = controller
   try {
-    const { member } = await $fetch<{ member: EditableMember }>(`/api/families/${route.params.id}/members/${node.id}`, {
+    const { member } = await $fetch<{ member: LoadedMember }>(`${familyApi}/members/${node.id}`, {
       signal: controller.signal,
       retry: 0
     })
     if (request !== memberOpenRequest) return
-    openMemberForm(node.id, member)
+    const profile = normalizeProfile(member)
+    if (showDraft.value) memberDetails.set(node.id, profile)
+    openMemberForm(node.id, showDraft.value ? { ...profile, ...draft.value.updated.get(node.id) } : profile)
   } catch (err: any) {
-    if (request !== memberOpenRequest) return
-    memberLoadError.value = err.data?.message || 'Detail anggota gagal dimuat.'
+    if (request === memberOpenRequest) memberLoadError.value = err.data?.message || 'Detail anggota gagal dimuat.'
   } finally {
     if (request === memberOpenRequest) loadingMember.value = false
   }
 }
 
 watch(isSlideoverOpen, open => {
-  if (open) return
-  memberOpenRequest++
-  memberController?.abort()
-  photoUploadRequest++
+  if (!open) {
+    memberOpenRequest++
+    memberController?.abort()
+  }
 }, { flush: 'sync' })
 
-type EditableMember = {
-  fullName: string
-  nickname: string | null
-  gender: string
-  occupation: string | null
-  education: string | null
-  religion: string | null
-  birthPlace: string | null
-  birthDate: string | null
-  isAlive: boolean
-  deathPlace: string | null
-  deathDate: string | null
-  phone: string | null
-  email: string | null
-  address: string | null
-  bio: string | null
-  notesPrivate: string | null
-  photoUrl: string | null
+const addDraftMember = (profile: MemberProfile) => {
+  const id = crypto.randomUUID()
+  draft.value.created.set(id, profile)
+  return id
 }
 
-const openMemberForm = (id: string, member: EditableMember) => {
-  photoUploadRequest++
-  uploadingPhoto.value = false
-  clearPhotoPreview()
-  selectedNodeId.value = id
-  selectedNodePreferenceMode.value = nodePreferenceMap.value.get(id)?.nodeViewMode || 'INHERIT'
-  memberForm.fullName = member.fullName || ''
-  memberForm.nickname = member.nickname || ''
-  memberForm.gender = member.gender || 'UNKNOWN'
-  memberForm.occupation = member.occupation || ''
-  memberForm.education = member.education || ''
-  memberForm.religion = member.religion || ''
-  memberForm.birthPlace = member.birthPlace || ''
-  memberForm.birthDate = member.birthDate ? member.birthDate.substring(0, 10) : ''
-  memberForm.isAlive = member.isAlive !== false
-  memberForm.deathPlace = member.deathPlace || ''
-  memberForm.deathDate = member.deathDate ? member.deathDate.substring(0, 10) : ''
-  memberForm.phone = member.phone || ''
-  memberForm.email = member.email || ''
-  memberForm.address = member.address || ''
-  memberForm.bio = member.bio || ''
-  memberForm.notesPrivate = member.notesPrivate || ''
-  memberForm.photoUrl = member.photoUrl || ''
-  
-  isSlideoverOpen.value = true
+const applyNodePreference = (mode: NodeViewMode | null) => {
+  const id = selectedNodeId.value
+  if (!canChangeTree.value || !id) return
+  const original = treeData.value?.nodePreferences.find(preference => preference.memberId === id)
+  if ((mode === null && !original) || (mode !== null && original?.nodeViewMode === mode)) {
+    draft.value.preferences.delete(id)
+  } else {
+    draft.value.preferences.set(id, mode)
+  }
+  selectedNodePreferenceMode.value = mode ?? 'INHERIT'
+  generateTreeLayout()
 }
 
-const saveSelectedNodePreference = async () => {
-  if (!selectedNodeId.value) return
-  savingNodePreference.value = true
-  try {
-    const res = await $fetch<{ preference: NodePreference }>(`/api/families/${route.params.id}/members/${selectedNodeId.value}/tree-preference`, {
-      method: 'PATCH',
-      body: {
-        nodeViewMode: selectedNodePreferenceMode.value === 'INHERIT' ? null : selectedNodePreferenceMode.value
-      },
-      credentials: 'include'
-    })
-    if (treeData.value) {
-      nodePreferences.value = [
-        ...nodePreferences.value.filter((preference: NodePreference) => preference.memberId !== selectedNodeId.value),
-        res.preference
-      ]
-      treeData.value.nodePreferences = nodePreferences.value
+const onNodeDragStop = ({ nodes: moved }: NodeDragEvent) => {
+  if (!canChangeTree.value) return
+  for (const node of moved) {
+    recordTreePosition(draft.value, node.id, node.position, originalPositions.get(node.id))
+  }
+}
+
+const onNodesChange = (changes: NodeChange[]) => {
+  if (!canChangeTree.value) return
+  for (const change of changes) {
+    if (change.type === 'position' && !change.dragging && change.position) {
+      recordTreePosition(draft.value, change.id, change.position, originalPositions.get(change.id))
     }
-    generateTreeLayout()
-    toast.add({ title: 'Style node berhasil disimpan', color: 'success' })
-  } catch (err: any) {
-    toast.add({ title: 'Gagal menyimpan style node', description: err.data?.message || err.message, color: 'error' })
-  } finally {
-    savingNodePreference.value = false
   }
 }
 
-const clearSelectedNodePreference = async () => {
-  if (!selectedNodeId.value) return
-  savingNodePreference.value = true
-  try {
-    await $fetch(`/api/families/${route.params.id}/members/${selectedNodeId.value}/tree-preference`, {
-      method: 'DELETE',
-      credentials: 'include'
-    })
-    if (treeData.value) {
-      nodePreferences.value = nodePreferences.value
-        .filter((preference: NodePreference) => preference.memberId !== selectedNodeId.value)
-      treeData.value.nodePreferences = nodePreferences.value
-    }
-    selectedNodePreferenceMode.value = 'INHERIT'
-    generateTreeLayout()
-    toast.add({ title: 'Override style node dihapus', color: 'success' })
-  } catch (err: any) {
-    toast.add({ title: 'Gagal menghapus override style', description: err.data?.message || err.message, color: 'error' })
-  } finally {
-    savingNodePreference.value = false
-  }
-}
-
-const onNodeDragStop = async ({ node }: any) => {
-  if (!node) return
-
-  // Update locally
-  const member = treeData.value?.members?.find((m: any) => m.id === node.id)
-  if (member) {
-    member.positionX = Math.round(node.position.x)
-    member.positionY = Math.round(node.position.y)
-  }
-
-  try {
-    await $fetch(`/api/families/${route.params.id}/members/positions`, {
-      method: 'PATCH',
-      body: {
-        positions: [
-          {
-            id: node.id,
-            x: Math.round(node.position.x),
-            y: Math.round(node.position.y)
-          }
-        ]
-      }
-    })
-  } catch (err: any) {
-    toast.add({
-      title: 'Gagal menyimpan posisi',
-      description: err.message || 'Terjadi kesalahan.',
-      color: 'error'
-    })
-  }
-}
-
-const fileInputRef = ref<HTMLInputElement | null>(null)
-
-const handleFileUpload = async (event: Event) => {
-  const target = event.target as HTMLInputElement
-  const file = target.files?.[0]
-  if (!file) return
-
+const handleFileUpload = (event: Event) => {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !canChangeTree.value) return
   if (file.size > 2 * 1024 * 1024) {
-    toast.add({
-      title: 'Ukuran file terlalu besar',
-      description: 'Maksimal ukuran foto adalah 2MB.',
-      color: 'warning'
-    })
+    toast.add({ title: 'Maksimal ukuran foto adalah 2 MB.', color: 'warning' })
     return
   }
+  clearFormPhoto()
+  formPhoto.value = { file, url: URL.createObjectURL(file) }
+  memberForm.photoUrl = formPhoto.value.url
+}
 
-  const formData = new FormData()
-  formData.append('file', file)
+const clearDraftPhoto = (id: string) => {
+  const photo = draftPhotos.get(id)
+  if (photo) URL.revokeObjectURL(photo.url)
+  draftPhotos.delete(id)
+}
 
-  const uploadRequest = ++photoUploadRequest
-  uploadingPhoto.value = true
+const applyMember = () => {
+  if (!canChangeTree.value || loadingMember.value || memberLoadError.value) return
+  const parsed = memberProfileSchema.safeParse({
+    ...memberForm,
+    ...(memberForm.isAlive ? { deathDate: '', deathPlace: '' } : {})
+  })
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    toast.add({ title: 'Periksa data anggota', description: issue?.path[0] === 'fullName'
+      ? 'Nama lengkap harus berisi 2 sampai 150 karakter.'
+      : 'Periksa panjang isian dan format tanggal.', color: 'warning' })
+    return
+  }
+  const profile = parsed.data
+  let id = selectedNodeId.value
+  if (id && !draft.value.created.has(id)) {
+    const original = memberDetails.get(id)
+    if (!original) return
+    const patch = changedMemberFields(original, profile)
+    if (Object.keys(patch).length) draft.value.updated.set(id, patch)
+    else draft.value.updated.delete(id)
+  } else if (id) {
+    draft.value.created.set(id, profile)
+  } else {
+    id = addDraftMember(profile)
+  }
+  if (formPhoto.value?.url === profile.photoUrl) {
+    clearDraftPhoto(id)
+    draftPhotos.set(id, formPhoto.value)
+    formPhoto.value = undefined
+  } else if (draftPhotos.get(id)?.url !== profile.photoUrl) {
+    clearDraftPhoto(id)
+  }
+  generateTreeLayout()
+  isSlideoverOpen.value = false
+  resetForm()
+}
+
+const deleteMember = () => {
+  const id = selectedNodeId.value
+  if (!canChangeTree.value || !id) return
+  if (!confirm('Hapus anggota ini beserta relasinya dari draf?')) return
+  removeTreeDraftMember(draft.value, id)
+  clearDraftPhoto(id)
+  originalPositions.delete(id)
+  generateTreeLayout()
+  isSlideoverOpen.value = false
+  resetForm()
+}
+
+const captureOriginalPositions = () => {
+  originalPositions.clear()
+  const { nodes: original } = buildFamilyTreeLayout(
+    treeData.value?.members ?? [], treeData.value?.relations ?? [], treeData.value?.marriages ?? [],
+    getEffectiveNodeConfig, getRelationLabel
+  )
+  for (const node of original) originalPositions.set(node.id, { ...node.position })
+}
+
+const startEditing = () => {
+  if (!canEdit.value || savingTree.value) return
+  captureOriginalPositions()
+  editing.value = true
+}
+
+const clearDraft = () => {
+  for (const id of draftPhotos.keys()) clearDraftPhoto(id)
+  memberDetails.clear()
+  draft.value = emptyTreeDraft()
+  pendingSave.value = undefined
+  treeConflict.value = false
+  reviewingLatest.value = false
+  saveError.value = ''
+}
+
+const finishEditing = () => {
+  editing.value = false
+  clearDraft()
+  generateTreeLayout()
+}
+
+const cancelEditing = () => {
+  if (savingTree.value || pendingSave.value) return
+  if (hasChanges.value && !confirm('Batalkan semua perubahan dalam draf ini?')) return
+  finishEditing()
+}
+
+const reviewLatest = async () => {
+  loadingLatest.value = true
   try {
-    const res = await $fetch<{ url: string }>(`/api/families/${route.params.id}/members/upload`, {
-      method: 'POST',
-      body: formData
-    })
-    if (uploadRequest !== photoUploadRequest || !isSlideoverOpen.value) return
-    clearPhotoPreview()
-    memberForm.photoUrl = res.url
-    stagedPhoto.value = { url: res.url, preview: URL.createObjectURL(file) }
-    toast.add({
-      title: 'Foto berhasil diunggah',
-      color: 'success'
-    })
+    const latest = await $fetch<TreeData>(`${familyApi}/members`, { query: { view: 'tree' }, retry: 0 })
+    reviewingLatest.value = true
+    memberDetails.clear()
+    treeData.value = latest
+    saveError.value = ''
   } catch (err: any) {
-    if (uploadRequest !== photoUploadRequest || !isSlideoverOpen.value) return
-    toast.add({
-      title: 'Gagal mengunggah foto',
-      description: err.data?.message || err.message || 'Terjadi kesalahan.',
-      color: 'error'
-    })
+    saveError.value = err.data?.message || 'Pohon terbaru gagal dimuat. Coba lagi.'
   } finally {
-    if (uploadRequest === photoUploadRequest) uploadingPhoto.value = false
+    loadingLatest.value = false
   }
 }
 
-const saveMember = async () => {
-  if (uploadingPhoto.value || savingMember.value || loadingMember.value || memberLoadError.value) return
-  if (!memberForm.fullName.trim()) {
-    toast.add({ title: 'Validasi gagal', description: 'Nama Lengkap wajib diisi.', color: 'warning' })
-    return
+const reapplyDraft = () => {
+  if (!treeData.value || !canEdit.value) return
+  const existing = new Set(treeData.value.members.map(member => member.id))
+  const available = (id: string) => existing.has(id) || draft.value.created.has(id)
+  const unavailable = [...new Set([...draft.value.updated.keys(), ...draft.value.positions.keys(), ...draft.value.preferences.keys()])]
+    .filter(id => !available(id))
+  const missingRelations = [...draft.value.relations].filter(([, link]) => !relationMemberIds(link).every(available))
+  if (unavailable.length || missingRelations.length) {
+    if (!confirm('Beberapa anggota atau relasi dalam draf sudah tidak tersedia. Lanjutkan dengan perubahan yang masih bisa diterapkan?')) return
   }
+  for (const id of unavailable) {
+    draft.value.updated.delete(id)
+    draft.value.positions.delete(id)
+    draft.value.preferences.delete(id)
+    clearDraftPhoto(id)
+  }
+  for (const [key] of missingRelations) draft.value.relations.delete(key)
+  for (const id of draft.value.removed) {
+    if (!existing.has(id)) draft.value.removed.delete(id)
+  }
+  captureOriginalPositions()
+  for (const [id, position] of draft.value.positions) {
+    recordTreePosition(draft.value, id, position, originalPositions.get(id))
+  }
+  reviewingLatest.value = false
+  treeConflict.value = false
+  generateTreeLayout()
+}
 
-  savingMember.value = true
+const uploadDraftPhoto = async (photo: DraftPhoto) => {
+  if (photo.stagedUrl) return photo.stagedUrl
+  const body = new FormData()
+  body.append('file', photo.file)
+  const result = await $fetch<{ url: string }>(`${familyApi}/members/upload`, { method: 'POST', body, retry: 0 })
+  photo.stagedUrl = result.url
+  return result.url
+}
 
+const buildSave = async (version: number): Promise<TreeEdit> => {
+  const { created, updated, removed, positions, relations, preferences } = draft.value
+  const uploaded = new Map<string, string>()
+  for (const [id, photo] of draftPhotos) uploaded.set(id, await uploadDraftPhoto(photo))
+  const withPhoto = <Profile extends Partial<MemberProfile>>(id: string, profile: Profile) => {
+    const photoUrl = uploaded.get(id)
+    return photoUrl ? { ...profile, photoUrl } : { ...profile }
+  }
+  return {
+    requestId: crypto.randomUUID(),
+    version,
+    created: Array.from(created, ([id, profile]) => ({ id, profile: withPhoto(id, profile) })),
+    updated: Array.from(updated, ([id, profile]) => ({ id, profile: withPhoto(id, profile) })),
+    removed: [...removed],
+    positions: Array.from(positions, ([id, point]) => ({ id, ...point })),
+    relations: [...relations.values()],
+    preferences: Array.from(preferences, ([id, nodeViewMode]) => ({ id, nodeViewMode }))
+  }
+}
+
+const saveTree = async () => {
+  if (!treeData.value || !canEdit.value || !editing.value || !hasChanges.value || savingTree.value || treeConflict.value) return
+  savingTree.value = true
+  saveError.value = ''
   try {
-    const payload = {
-      ...memberForm,
-      birthDate: memberForm.birthDate || undefined,
-      deathDate: memberForm.isAlive ? undefined : (memberForm.deathDate || undefined),
-      deathPlace: memberForm.isAlive ? undefined : (memberForm.deathPlace || undefined)
+    pendingSave.value ??= await buildSave(treeData.value.version)
+    const sent = pendingSave.value
+    const { version } = await $fetch<{ version: number }>(`${familyApi}/tree`, { method: 'PATCH', body: sent, retry: 0 })
+    const savedPhotos = new Map([...sent.created, ...sent.updated]
+      .filter(({ profile }) => profile.photoUrl !== undefined).map(({ id, profile }) => [id, profile.photoUrl]))
+    treeData.value = {
+      ...treeData.value,
+      version,
+      members: treeMembers.value.map(member => savedPhotos.has(member.id) ? { ...member, photoUrl: savedPhotos.get(member.id) } : member),
+      relations: treeRelations.value,
+      marriages: treeMarriages.value,
+      nodePreferences: [...nodePreferenceMap.value.values()]
     }
-
-    if (selectedNodeId.value) {
-      // Edit mode
-      await $fetch(`/api/families/${route.params.id}/members/${selectedNodeId.value}`, {
-        method: 'PATCH',
-        body: payload,
-        credentials: 'include'
-      })
-      toast.add({ title: 'Detail anggota diperbarui' })
+    finishEditing()
+    toast.add({ title: 'Perubahan pohon tersimpan.', color: 'success' })
+    const latest = await $fetch<TreeData>(`${familyApi}/members`, { query: { view: 'tree' }, retry: 0 }).catch(() => undefined)
+    if (latest) treeData.value = latest
+  } catch (err: any) {
+    const status = err.statusCode ?? err.status
+    if (status === 409) {
+      pendingSave.value = undefined
+      treeConflict.value = true
+      saveError.value = 'Pohon sudah berubah. Tinjau versi terbaru sebelum menerapkan draf kembali.'
+    } else if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+      pendingSave.value = undefined
+      if (status === 400) {
+        for (const photo of draftPhotos.values()) photo.stagedUrl = undefined
+      }
+      saveError.value = err.data?.message || 'Perubahan gagal disimpan. Periksa draf lalu coba lagi.'
     } else {
-      // Create mode
-      await $fetch(`/api/families/${route.params.id}/members`, {
-        method: 'POST',
-        body: payload,
-        credentials: 'include'
-      })
-      toast.add({ title: 'Anggota keluarga baru ditambahkan' })
+      saveError.value = pendingSave.value
+        ? 'Status simpan belum diketahui. Tekan Coba Simpan Lagi.'
+        : 'Foto gagal diunggah. Coba simpan kembali.'
     }
-
-    await refreshTree()
-    isSlideoverOpen.value = false
-    resetForm()
-  } catch (err: any) {
-    const message = err?.data?.message || err?.message || 'Gagal menyimpan data.'
-    toast.add({ title: 'Gagal menyimpan', description: message, color: 'error' })
   } finally {
-    savingMember.value = false
+    savingTree.value = false
   }
 }
 
-const deleteMember = async () => {
-  if (!selectedNodeId.value) return
-  if (!confirm('Hapus anggota keluarga ini beserta seluruh relasinya?')) return
-
-  try {
-    await $fetch(`/api/families/${route.params.id}/members/${selectedNodeId.value}`, {
-      method: 'DELETE',
-      credentials: 'include'
-    })
-    toast.add({ title: 'Anggota keluarga berhasil dihapus', color: 'success' })
-    await refreshTree()
-    isSlideoverOpen.value = false
-    resetForm()
-  } catch (err: any) {
-    toast.add({ title: 'Gagal menghapus anggota', description: err.data?.message || err.message, color: 'error' })
-  }
+const confirmLeave = (event: BeforeUnloadEvent) => {
+  if (!hasChanges.value && !formHasChanges.value) return
+  event.preventDefault()
+  event.returnValue = ''
 }
+
+onBeforeRouteLeave(() => (!hasChanges.value && !formHasChanges.value) || confirm('Tinggalkan halaman dengan perubahan yang belum tersimpan?'))
+onMounted(() => window.addEventListener('beforeunload', confirmLeave))
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', confirmLeave)
+  resetForm()
+  clearDraft()
+})
 
 const getExportNodeSize = (node: any) => {
   const mode = node.data?.nodeViewMode as NodeViewMode
@@ -980,7 +1079,6 @@ const removeCollaborator = async (id: string, type: 'ACTIVE' | 'PENDING') => {
 const isRelationModalOpen = ref(false)
 const relationTypeToAdd = ref<'parents' | 'partner' | 'sibling' | 'child' | null>(null)
 const relationModalTitle = ref('')
-const savingRelation = ref(false)
 
 const relationForm = ref({
   fullName: '',
@@ -991,18 +1089,12 @@ const relationForm = ref({
 })
 
 const availablePartners = computed(() => {
-  if (!selectedNodeId.value || !treeData.value) return []
-  
-  const marriagesList = treeData.value.marriages || []
-  const membersList = treeData.value.members || []
-  
-  const spouseIds = marriagesList
-    .filter((m: any) => m.partner1Id === selectedNodeId.value || m.partner2Id === selectedNodeId.value)
-    .map((m: any) => m.partner1Id === selectedNodeId.value ? m.partner2Id : m.partner1Id)
-    
-  return spouseIds
-    .map((id: string) => membersList.find((m: any) => m.id === id))
-    .filter(Boolean) as Array<{ id: string, fullName: string }>
+  const id = selectedNodeId.value
+  if (!id) return []
+  const spouseIds = new Set(treeMarriages.value
+    .filter(link => link.partner1Id === id || link.partner2Id === id)
+    .map(link => link.partner1Id === id ? link.partner2Id : link.partner1Id))
+  return treeMembers.value.filter(member => spouseIds.has(member.id))
 })
 
 const childPartnerOptions = computed(() => {
@@ -1013,7 +1105,7 @@ const childPartnerOptions = computed(() => {
 })
 
 const openAddParentsModal = () => {
-  const selectedMember = treeData.value?.members.find((m: any) => m.id === selectedNodeId.value)
+  const selectedMember = treeMembers.value.find(member => member.id === selectedNodeId.value)
   const name = selectedMember?.fullName || 'Anggota'
   
   relationTypeToAdd.value = 'parents'
@@ -1025,7 +1117,7 @@ const openAddParentsModal = () => {
 }
 
 const openAddPartnerModal = () => {
-  const selectedMember = treeData.value?.members.find((m: any) => m.id === selectedNodeId.value)
+  const selectedMember = treeMembers.value.find(member => member.id === selectedNodeId.value)
   const name = selectedMember?.fullName || 'Anggota'
   const oppGender = selectedMember?.gender === 'MALE' ? 'FEMALE' : selectedMember?.gender === 'FEMALE' ? 'MALE' : 'UNKNOWN'
 
@@ -1038,7 +1130,7 @@ const openAddPartnerModal = () => {
 }
 
 const openAddSiblingModal = () => {
-  const selectedMember = treeData.value?.members.find((m: any) => m.id === selectedNodeId.value)
+  const selectedMember = treeMembers.value.find(member => member.id === selectedNodeId.value)
   const name = selectedMember?.fullName || 'Anggota'
 
   relationTypeToAdd.value = 'sibling'
@@ -1050,7 +1142,7 @@ const openAddSiblingModal = () => {
 }
 
 const openAddChildModal = () => {
-  const selectedMember = treeData.value?.members.find((m: any) => m.id === selectedNodeId.value)
+  const selectedMember = treeMembers.value.find(member => member.id === selectedNodeId.value)
   const name = selectedMember?.fullName || 'Anggota'
 
   relationTypeToAdd.value = 'child'
@@ -1058,166 +1150,71 @@ const openAddChildModal = () => {
   relationForm.value.fullName = `Anak dari ${name}`
   relationForm.value.gender = 'UNKNOWN'
   
-  // Set default partner if available
-  const partners = availablePartners.value
-  if (partners.length >= 1 && partners[0]) {
-    relationForm.value.selectedPartnerId = partners[0].id
-  } else {
-    relationForm.value.selectedPartnerId = ''
-  }
+  relationForm.value.selectedPartnerId = availablePartners.value[0]?.id ?? ''
   
   isSlideoverOpen.value = false
   isRelationModalOpen.value = true
 }
 
-// Watch relation modal state to reopen slideover when cancelled/closed without saving
 watch(isRelationModalOpen, (isOpen) => {
-  if (!isOpen && selectedNodeId.value && !savingRelation.value) {
+  if (!isOpen && selectedNodeId.value) {
     isSlideoverOpen.value = true
   }
 })
 
-const submitRelation = async () => {
-  if (!selectedNodeId.value) return
-  savingRelation.value = true
-  try {
-    const selectedMember = treeData.value?.members.find((m: any) => m.id === selectedNodeId.value)
-    
-    if (relationTypeToAdd.value === 'parents') {
-      if (!relationForm.value.fatherName.trim() || !relationForm.value.motherName.trim()) {
-        toast.add({ title: 'Validasi gagal', description: 'Nama Ayah & Ibu wajib diisi.', color: 'warning' })
-        savingRelation.value = false
-        return
-      }
+const addDraftRelation = (relation: NewRelation) => {
+  draft.value.relations.set(crypto.randomUUID(), relation)
+}
 
-      const fatherRes = await $fetch<{ member: { id: string } }>(`/api/families/${route.params.id}/members`, {
-        method: 'POST',
-        body: { fullName: relationForm.value.fatherName.trim(), gender: 'MALE', isAlive: true },
-        credentials: 'include'
-      })
+const addParentLink = (parentId: string, childId: string, parentRole: ParentLink['parentRole']) => {
+  addDraftRelation({ type: 'PARENT_CHILD', parentId, childId, parentRole, relationType: 'BIOLOGICAL' })
+}
 
-      const motherRes = await $fetch<{ member: { id: string } }>(`/api/families/${route.params.id}/members`, {
-        method: 'POST',
-        body: { fullName: relationForm.value.motherName.trim(), gender: 'FEMALE', isAlive: true },
-        credentials: 'include'
-      })
+const addPartnerLink = (partner1Id: string, partner2Id: string) => {
+  addDraftRelation({ type: 'MARRIAGE', partner1Id, partner2Id, status: 'MARRIED' })
+}
 
-      await $fetch(`/api/families/${route.params.id}/relations`, {
-        method: 'POST',
-        body: { type: 'PARENT_CHILD', parentId: fatherRes.member.id, childId: selectedNodeId.value, parentRole: 'FATHER' },
-        credentials: 'include'
-      })
+const parentRoleFor = (id: string) => {
+  const gender = treeMembers.value.find(member => member.id === id)?.gender
+  return gender === 'MALE' ? 'FATHER' : gender === 'FEMALE' ? 'MOTHER' : 'PARENT'
+}
 
-      await $fetch(`/api/families/${route.params.id}/relations`, {
-        method: 'POST',
-        body: { type: 'PARENT_CHILD', parentId: motherRes.member.id, childId: selectedNodeId.value, parentRole: 'MOTHER' },
-        credentials: 'include'
-      })
-
-      await $fetch(`/api/families/${route.params.id}/relations`, {
-        method: 'POST',
-        body: { type: 'MARRIAGE', partner1Id: fatherRes.member.id, partner2Id: motherRes.member.id },
-        credentials: 'include'
-      })
-
-      toast.add({ title: 'Orang tua berhasil ditambahkan', color: 'success' })
-    } 
-    
-    else if (relationTypeToAdd.value === 'partner') {
-      if (!relationForm.value.fullName.trim()) {
-        toast.add({ title: 'Validasi gagal', description: 'Nama Pasangan wajib diisi.', color: 'warning' })
-        savingRelation.value = false
-        return
-      }
-
-      const partnerRes = await $fetch<{ member: { id: string } }>(`/api/families/${route.params.id}/members`, {
-        method: 'POST',
-        body: { fullName: relationForm.value.fullName.trim(), gender: relationForm.value.gender, isAlive: true },
-        credentials: 'include'
-      })
-
-      await $fetch(`/api/families/${route.params.id}/relations`, {
-        method: 'POST',
-        body: { type: 'MARRIAGE', partner1Id: selectedNodeId.value, partner2Id: partnerRes.member.id },
-        credentials: 'include'
-      })
-
-      toast.add({ title: 'Pasangan berhasil ditambahkan', color: 'success' })
-    } 
-    
-    else if (relationTypeToAdd.value === 'sibling') {
-      if (!relationForm.value.fullName.trim()) {
-        toast.add({ title: 'Validasi gagal', description: 'Nama Saudara wajib diisi.', color: 'warning' })
-        savingRelation.value = false
-        return
-      }
-
-      const siblingRes = await $fetch<{ member: { id: string } }>(`/api/families/${route.params.id}/members`, {
-        method: 'POST',
-        body: { fullName: relationForm.value.fullName.trim(), gender: relationForm.value.gender, isAlive: true },
-        credentials: 'include'
-      })
-
-      const parentRelations = treeData.value?.relations.filter((r: any) => r.childId === selectedNodeId.value) || []
-      for (const rel of parentRelations) {
-        await $fetch(`/api/families/${route.params.id}/relations`, {
-          method: 'POST',
-          body: { type: 'PARENT_CHILD', parentId: rel.parentId, childId: siblingRes.member.id, parentRole: rel.parentRole },
-          credentials: 'include'
-        })
-      }
-
-      toast.add({ title: 'Saudara berhasil ditambahkan', color: 'success' })
-    } 
-    
-    else if (relationTypeToAdd.value === 'child') {
-      if (!relationForm.value.fullName.trim()) {
-        toast.add({ title: 'Validasi gagal', description: 'Nama Anak wajib diisi.', color: 'warning' })
-        savingRelation.value = false
-        return
-      }
-
-      const childRes = await $fetch<{ member: { id: string } }>(`/api/families/${route.params.id}/members`, {
-        method: 'POST',
-        body: { fullName: relationForm.value.fullName.trim(), gender: relationForm.value.gender, isAlive: true },
-        credentials: 'include'
-      })
-
-      const pRole = selectedMember?.gender === 'MALE' ? 'FATHER' : selectedMember?.gender === 'FEMALE' ? 'MOTHER' : 'PARENT'
-      await $fetch(`/api/families/${route.params.id}/relations`, {
-        method: 'POST',
-        body: { type: 'PARENT_CHILD', parentId: selectedNodeId.value, childId: childRes.member.id, parentRole: pRole },
-        credentials: 'include'
-      })
-
-      // Link to selected partner (second parent) if provided
-      if (relationForm.value.selectedPartnerId) {
-        const partner = treeData.value?.members.find((m: any) => m.id === relationForm.value.selectedPartnerId)
-        const partnerRole = partner?.gender === 'MALE' ? 'FATHER' : partner?.gender === 'FEMALE' ? 'MOTHER' : 'PARENT'
-        await $fetch(`/api/families/${route.params.id}/relations`, {
-          method: 'POST',
-          body: { type: 'PARENT_CHILD', parentId: relationForm.value.selectedPartnerId, childId: childRes.member.id, parentRole: partnerRole },
-          credentials: 'include'
-        })
-      }
-
-      toast.add({ title: 'Anak berhasil ditambahkan', color: 'success' })
-    }
-
-    isRelationModalOpen.value = false
-    isSlideoverOpen.value = false
-    relationTypeToAdd.value = null
-    relationForm.value.fullName = ''
-    relationForm.value.gender = 'UNKNOWN'
-    relationForm.value.fatherName = ''
-    relationForm.value.motherName = ''
-    relationForm.value.selectedPartnerId = ''
-    await refreshTree()
-  } catch (err: any) {
-    toast.add({ title: 'Gagal menambahkan relasi', description: err?.message, color: 'error' })
-  } finally {
-    savingRelation.value = false
+const submitRelation = () => {
+  const id = selectedNodeId.value
+  const type = relationTypeToAdd.value
+  if (!canChangeTree.value || !id || !type) return
+  const names = type === 'parents' ? [relationForm.value.fatherName, relationForm.value.motherName] : [relationForm.value.fullName]
+  if (names.some(name => !memberProfileSchema.shape.fullName.safeParse(name).success)) {
+    toast.add({ title: 'Nama lengkap harus berisi 2 sampai 150 karakter.', color: 'warning' })
+    return
   }
+
+  if (type === 'parents') {
+    const father = addDraftMember({ ...emptyProfile, fullName: relationForm.value.fatherName.trim(), gender: 'MALE' })
+    const mother = addDraftMember({ ...emptyProfile, fullName: relationForm.value.motherName.trim(), gender: 'FEMALE' })
+    addParentLink(father, id, 'FATHER')
+    addParentLink(mother, id, 'MOTHER')
+    addPartnerLink(father, mother)
+  } else {
+    const gender = memberProfileSchema.shape.gender.parse(relationForm.value.gender)
+    const related = addDraftMember({ ...emptyProfile, fullName: relationForm.value.fullName.trim(), gender })
+    if (type === 'partner') {
+      addPartnerLink(id, related)
+    } else if (type === 'sibling') {
+      for (const parent of treeRelations.value.filter(link => link.childId === id)) {
+        addParentLink(parent.parentId, related, parent.parentRole)
+      }
+    } else {
+      addParentLink(id, related, parentRoleFor(id))
+      const partner = relationForm.value.selectedPartnerId
+      if (partner) addParentLink(partner, related, parentRoleFor(partner))
+    }
+  }
+
+  isRelationModalOpen.value = false
+  relationTypeToAdd.value = null
+  relationForm.value = { fullName: '', gender: 'UNKNOWN', fatherName: '', motherName: '', selectedPartnerId: '' }
+  generateTreeLayout()
 }
 </script>
 
@@ -1250,7 +1247,15 @@ const submitRelation = async () => {
         >
           Export PNG
         </UButton>
-        <UButton icon="i-lucide-user-plus" color="primary" @click="openCreateMode">
+        <UButton
+          v-if="!editing && canEdit"
+          icon="i-lucide-pencil"
+          :disabled="savingTree"
+          @click="startEditing"
+        >
+          Edit Pohon Keluarga
+        </UButton>
+        <UButton v-if="canChangeTree" icon="i-lucide-user-plus" variant="outline" @click="openCreateMode">
           Tambah Anggota
         </UButton>
         <UButton icon="i-lucide-history" color="neutral" variant="outline" @click="openAuditLogModal">
@@ -1266,15 +1271,45 @@ const submitRelation = async () => {
       </div>
     </div>
 
+    <div v-if="editing" class="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-default p-3">
+      <div class="min-w-0 flex-1 basis-56 text-sm">
+        <p class="font-medium text-highlighted">{{ reviewingLatest ? 'Pohon terbaru' : 'Mode edit' }}</p>
+        <p v-if="saveError" role="alert" class="text-error">{{ saveError }}</p>
+        <p v-else-if="reviewingLatest" class="text-muted">
+          Periksa posisi dan detail anggota. Menerapkan ulang draf akan memakai perubahan Anda pada bagian yang sama.
+        </p>
+        <p v-else class="text-muted" aria-live="polite">
+          {{ hasChanges ? 'Ada perubahan yang belum tersimpan.' : 'Geser node atau pilih anggota untuk mengedit.' }}
+        </p>
+      </div>
+      <UButton color="neutral" variant="outline" :disabled="savingTree || !!pendingSave || loadingLatest" @click="cancelEditing">
+        {{ hasChanges ? 'Batalkan Perubahan' : 'Keluar dari Mode Edit' }}
+      </UButton>
+      <UButton v-if="reviewingLatest" :disabled="!canEdit" @click="reapplyDraft">
+        Terapkan Ulang Draf
+      </UButton>
+      <UButton v-else-if="treeConflict" :loading="loadingLatest" @click="reviewLatest">
+        Tinjau Pohon Terbaru
+      </UButton>
+      <UButton v-else icon="i-lucide-save" :disabled="!hasChanges || !canEdit" :loading="savingTree" @click="saveTree">
+        {{ pendingSave && !savingTree ? 'Coba Simpan Lagi' : 'Simpan Perubahan' }}
+      </UButton>
+    </div>
+
     <div class="flex-1 min-h-0 overflow-hidden rounded-xl border border-default bg-default relative">
       <ClientOnly>
         <VueFlow
           :nodes="nodes"
           :edges="edges"
+          :nodes-draggable="canChangeTree"
+          :nodes-connectable="false"
+          :edges-updatable="false"
+          :delete-key-code="null"
           fit-view-on-init
           class="h-full w-full"
           @node-click="onNodeClick"
           @node-drag-stop="onNodeDragStop"
+          @nodes-change="onNodesChange"
         >
           <template #node-custom="{ data }">
             <div class="relative transition-all duration-200">
@@ -1307,10 +1342,10 @@ const submitRelation = async () => {
 
     <!-- Slideover (Flyout) Form -->
     <USlideover
-      v-model:open="isSlideoverOpen"
-      :title="selectedNodeId ? 'Edit Anggota Keluarga' : 'Tambah Anggota Keluarga'"
-      description="Masukkan data anggota keluarga baru untuk inisiasi awal silsilah."
+      :open="isSlideoverOpen"
+      :title="canChangeTree ? (selectedNodeId ? 'Edit Anggota Keluarga' : 'Tambah Anggota Keluarga') : 'Detail Anggota Keluarga'"
       :ui="{ content: 'max-w-md sm:max-w-lg' }"
+      @update:open="setMemberPanelOpen"
     >
       <template #body>
         <div v-if="loadingMember" class="space-y-4" role="status" aria-label="Memuat biodata anggota" aria-busy="true">
@@ -1324,8 +1359,7 @@ const submitRelation = async () => {
           </UButton>
         </div>
         <div v-else class="space-y-4">
-          <!-- Quick Generate Relations Buttons (Only in Edit/Selected Mode) -->
-          <div v-if="selectedNodeId" class="space-y-3 pb-4 border-b border-default">
+          <div v-if="selectedNodeId && canChangeTree" class="space-y-3 pb-4 border-b border-default">
             <div class="space-y-3">
               <p class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Tampilan Node</p>
               <div class="grid gap-3 sm:grid-cols-[1fr_auto_auto] sm:items-end">
@@ -1336,17 +1370,15 @@ const submitRelation = async () => {
                   icon="i-lucide-save"
                   color="primary"
                   variant="soft"
-                  :loading="savingNodePreference"
-                  @click="saveSelectedNodePreference"
+                  @click="applyNodePreference(selectedNodePreferenceMode === 'INHERIT' ? null : selectedNodePreferenceMode)"
                 >
-                  Simpan
+                  Terapkan Gaya
                 </UButton>
                 <UButton
                   icon="i-lucide-rotate-ccw"
                   color="neutral"
                   variant="outline"
-                  :loading="savingNodePreference"
-                  @click="clearSelectedNodePreference"
+                  @click="applyNodePreference(null)"
                 >
                   Reset
                 </UButton>
@@ -1408,7 +1440,7 @@ const submitRelation = async () => {
           <UTabs :items="tabs" class="w-full">
             <!-- Basic Tab -->
             <template #basic>
-              <div class="space-y-4 pt-4">
+              <fieldset :disabled="!canChangeTree" class="min-w-0 space-y-4 pt-4">
                 <UFormField label="Nama Lengkap" name="fullName" required>
                   <UInput v-model="memberForm.fullName" required placeholder="Masukkan nama lengkap" class="w-full" />
                 </UFormField>
@@ -1432,12 +1464,12 @@ const submitRelation = async () => {
                 <UFormField label="Agama" name="religion">
                   <UInput v-model="memberForm.religion" placeholder="Islam, Kristen, dsb" class="w-full" />
                 </UFormField>
-              </div>
+              </fieldset>
             </template>
 
             <!-- Life events Tab -->
             <template #life>
-              <div class="space-y-4 pt-4">
+              <fieldset :disabled="!canChangeTree" class="min-w-0 space-y-4 pt-4">
                 <UFormField label="Tempat Lahir" name="birthPlace">
                   <UInput v-model="memberForm.birthPlace" placeholder="Jakarta, dsb" class="w-full" />
                 </UFormField>
@@ -1459,12 +1491,12 @@ const submitRelation = async () => {
                     <UInput v-model="memberForm.deathDate" type="date" class="w-full" />
                   </UFormField>
                 </div>
-              </div>
+              </fieldset>
             </template>
 
             <!-- Contact Tab -->
             <template #contact>
-              <div class="space-y-4 pt-4">
+              <fieldset :disabled="!canChangeTree" class="min-w-0 space-y-4 pt-4">
                 <UFormField label="Nomor Telepon" name="phone">
                   <UInput v-model="memberForm.phone" placeholder="0812xxxxxxxx" class="w-full" />
                 </UFormField>
@@ -1476,19 +1508,19 @@ const submitRelation = async () => {
                 <UFormField label="Alamat Tempat Tinggal" name="address">
                   <UTextarea v-model="memberForm.address" placeholder="Tulis alamat lengkap" :rows="3" class="w-full" />
                 </UFormField>
-              </div>
+              </fieldset>
             </template>
 
             <!-- Extra Tab -->
             <template #extra>
-              <div class="space-y-4 pt-4">
+              <fieldset :disabled="!canChangeTree" class="min-w-0 space-y-4 pt-4">
                 <UFormField label="Foto Anggota" name="photoUpload">
                   <div class="flex items-center gap-3">
                     <UAvatar v-slot v-if="memberPhotoPreview" :src="memberPhotoPreview" size="lg" class="border border-default" />
                     <div v-else class="size-12 rounded-full bg-default flex items-center justify-center border border-default text-muted">
                       <UIcon name="i-lucide-user" class="size-6" />
                     </div>
-                    <div class="flex-1 space-y-1">
+                    <div v-if="canChangeTree" class="flex-1 space-y-1">
                       <input 
                         type="file" 
                         accept="image/jpeg,image/png,image/gif,image/webp"
@@ -1503,7 +1535,6 @@ const submitRelation = async () => {
                           color="neutral" 
                           variant="outline" 
                           icon="i-lucide-upload" 
-                          :loading="uploadingPhoto" 
                           @click="fileInputRef?.click()"
                         >
                           Pilih Foto
@@ -1525,18 +1556,18 @@ const submitRelation = async () => {
                   </div>
                 </UFormField>
 
-                <UFormField label="Atau Gunakan URL Foto" name="photoUrl">
-                  <UInput v-model="memberForm.photoUrl" placeholder="https://image-url.com/avatar.jpg" class="w-full" />
+                <UFormField v-if="canChangeTree" label="Atau Gunakan URL Foto" name="photoUrl">
+                  <UInput v-model="memberPhotoLink" placeholder="https://image-url.com/avatar.jpg" class="w-full" />
                 </UFormField>
 
                 <UFormField label="Biografi Singkat" name="bio">
                   <UTextarea v-model="memberForm.bio" placeholder="Tulis biografi singkat mengenai anggota keluarga ini" :rows="3" class="w-full" />
                 </UFormField>
 
-                <UFormField label="Catatan Pribadi (Hanya Pemilik)" name="notesPrivate">
+                <UFormField v-if="treeData?.role !== 'VIEWER'" label="Catatan Pribadi" name="notesPrivate">
                   <UTextarea v-model="memberForm.notesPrivate" placeholder="Catatan internal keluarga yang bersifat rahasia" :rows="3" class="w-full" />
                 </UFormField>
-              </div>
+              </fieldset>
             </template>
           </UTabs>
         </div>
@@ -1546,7 +1577,7 @@ const submitRelation = async () => {
         <div class="flex justify-between items-center w-full">
           <div>
             <UButton 
-              v-if="selectedNodeId && !loadingMember && !memberLoadError"
+              v-if="canChangeTree && selectedNodeId && !loadingMember && !memberLoadError"
               color="error" 
               variant="subtle" 
               icon="i-lucide-trash-2"
@@ -1556,11 +1587,11 @@ const submitRelation = async () => {
             </UButton>
           </div>
           <div class="flex gap-3">
-            <UButton color="neutral" variant="outline" @click="isSlideoverOpen = false">
-              Batal
+            <UButton color="neutral" variant="outline" @click="setMemberPanelOpen(false)">
+              {{ canChangeTree ? 'Tutup Formulir' : 'Tutup' }}
             </UButton>
-            <UButton type="submit" icon="i-lucide-save" :loading="savingMember" :disabled="uploadingPhoto || loadingMember || !!memberLoadError" @click="saveMember">
-              Simpan
+            <UButton v-if="canChangeTree" :disabled="loadingMember || !!memberLoadError" @click="applyMember">
+              Terapkan ke Draf
             </UButton>
           </div>
         </div>
@@ -1605,8 +1636,8 @@ const submitRelation = async () => {
           <UButton color="neutral" variant="outline" @click="isRelationModalOpen = false">
             Batal
           </UButton>
-          <UButton color="primary" :loading="savingRelation" @click="submitRelation">
-            Tambah Relasi
+          <UButton color="primary" :disabled="!canChangeTree" @click="submitRelation">
+            Tambah ke Draf
           </UButton>
         </div>
       </template>
