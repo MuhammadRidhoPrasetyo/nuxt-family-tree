@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { emptyTreeDraft, recordTreePosition, removeTreeDraftMember } from '../app/utils/familyTreeDraft.ts'
+import { emptyTreeDraft, recordTreePosition, removeTreeDraftMember, treePositionsToSave } from '../app/utils/familyTreeDraft.ts'
 
 test('keeps only the final rounded position and discards movement back to the original position', () => {
   const draft = emptyTreeDraft()
@@ -22,4 +22,37 @@ test('drops draft relations, changes, and positions when a new member is removed
   expect(Object.values(draft).every(changes => changes.size === 0)).toBe(true)
   removeTreeDraftMember(draft, 'existing')
   expect([...draft.removed]).toEqual(['existing'])
+})
+
+test('keeps automatic coordinates across a structural save and honors manual moves', () => {
+  const draft = emptyTreeDraft()
+  const members = [
+    { id: 'automatic', positionX: null, positionY: null },
+    { id: 'pinned', positionX: 10, positionY: 20 },
+    { id: 'removed', positionX: null, positionY: null }
+  ]
+  const original = new Map([
+    ['automatic', { x: 140, y: 240 }],
+    ['pinned', { x: 10, y: 20 }],
+    ['removed', { x: 360, y: 240 }],
+    ['new', { x: 720, y: 240 }]
+  ])
+
+  draft.updated.set('automatic', { fullName: 'Nama Baru' })
+  expect(treePositionsToSave(draft, original, members)).toEqual([])
+
+  const newPosition = { x: 800, y: 250 }
+  draft.created.set('new', { fullName: 'Anggota Baru' })
+  draft.removed.add('removed')
+  expect(treePositionsToSave(draft, original, members)).toEqual([
+    { id: 'automatic', x: 140, y: 240 },
+    { id: 'new', x: 720, y: 240 }
+  ])
+
+  recordTreePosition(draft, 'new', newPosition, original.get('new'))
+  expect(treePositionsToSave(draft, original, members)).toEqual([
+    { id: 'new', ...newPosition },
+    { id: 'automatic', x: 140, y: 240 }
+  ])
+  expect(draft.positions.has('automatic')).toBe(false)
 })

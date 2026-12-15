@@ -24,6 +24,26 @@ export function recordTreePosition(draft: TreeDraft, id: string, point: TreePosi
   }
 }
 
+export function treePositionsToSave(
+  draft: TreeDraft,
+  originalPositions: ReadonlyMap<string, TreePosition>,
+  members: readonly { id: string, positionX?: number | null, positionY?: number | null }[]
+) {
+  const positions = new Map(draft.positions)
+  if (draft.created.size || draft.removed.size || draft.relations.size || positions.size) {
+    const automaticIds = members
+      .filter(member => !draft.removed.has(member.id) && (member.positionX == null || member.positionY == null))
+      .map(member => member.id)
+    for (const id of [...automaticIds, ...draft.created.keys()]) {
+      const original = originalPositions.get(id)
+      if (original && !positions.has(id)) {
+        positions.set(id, { x: Math.round(original.x), y: Math.round(original.y) })
+      }
+    }
+  }
+  return Array.from(positions, ([id, position]) => ({ id, ...position }))
+}
+
 export function removeTreeDraftMember(draft: TreeDraft, id: string) {
   if (!draft.created.delete(id)) draft.removed.add(id)
   draft.updated.delete(id)

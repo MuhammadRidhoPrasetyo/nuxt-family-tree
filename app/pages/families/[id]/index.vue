@@ -3,9 +3,10 @@ import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { MiniMap } from '@vue-flow/minimap'
 import { VueFlow, Handle, Position } from '@vue-flow/core'
-import type { NodeChange, NodeDragEvent } from '@vue-flow/core'
+import type { Dimensions, NodeChange, NodeDragEvent } from '@vue-flow/core'
 import { memberProfileSchema, relationMemberIds, type MemberProfile, type NewRelation, type NodeViewMode, type TreeEdit } from '#shared/utils/familyTreeEdit'
-import { changedMemberFields, emptyTreeDraft, recordTreePosition, removeTreeDraftMember, type TreePosition } from '~/utils/familyTreeDraft'
+import { changedMemberFields, emptyTreeDraft, recordTreePosition, removeTreeDraftMember, treePositionsToSave, type TreePosition } from '~/utils/familyTreeDraft'
+import { placeUnpositionedTreeMembers, type TreePlacement } from '~/utils/familyTreePlacement'
 import FamilyTreeNode from '~/components/family-tree/FamilyTreeNode.vue'
 
 definePageMeta({
@@ -110,7 +111,9 @@ const loadingLatest = ref(false)
 const pendingSave = shallowRef<TreeEdit>()
 const draft = ref(emptyTreeDraft())
 const draftPhotos = new Map<string, DraftPhoto>()
-const originalPositions = new Map<string, TreePosition>()
+const originalPositions = shallowReactive(new Map<string, TreePosition>())
+const newMemberPlacements = new Map<string, TreePlacement>()
+const nodeDimensions = new Map<string, Dimensions>()
 const memberDetails = new Map<string, MemberProfile>()
 
 const canEdit = computed(() => ['OWNER', 'ADMIN', 'EDITOR'].some(role => role === treeData.value?.role))
@@ -118,7 +121,7 @@ const canChangeTree = computed(() => canEdit.value && editing.value && !savingTr
 const hasChanges = computed(() => Object.values(draft.value).some(changes => changes.size > 0))
 const showDraft = computed(() => editing.value && !reviewingLatest.value)
 
-const treeMembers = computed(() => {
+const treeMembers = computed<TreeMember[]>(() => {
   const members = treeData.value?.members ?? []
   if (!showDraft.value) return members
   const { created, updated, removed, positions } = draft.value
@@ -126,7 +129,7 @@ const treeMembers = computed(() => {
     ...members.filter(member => !removed.has(member.id)).map(member => ({ ...member, ...updated.get(member.id) })),
     ...Array.from(created, ([id, profile]) => ({ id, ...profile }))
   ].map((member) => {
-    const point = positions.get(member.id)
+    const point = positions.get(member.id) ?? originalPositions.get(member.id)
     return point ? { ...member, positionX: point.x, positionY: point.y } : member
   })
 })
@@ -193,15 +196,28 @@ const getRelationLabel = (memberId: string, relations: any[]) => {
   return 'Orang Tua'
 }
 
+const getNodePlacementSize = (member: TreeMember) => {
+  const mode = getEffectiveNodeConfig(member.id).nodeViewMode
+  const measured = nodeDimensions.get(member.id)
+  const minimumWidth = mode === 'DETAILED_PROFILE' ? 320 : 288
+  const compactWidth = mode === 'COMPACT_MINIMAL' && !measured?.width ? member.fullName.length * 14 + 112 : 0
+  const minimumHeight = mode === 'MEMORIAL_STYLE' ? 320 : mode === 'DETAILED_PROFILE' ? 272 : 128
+  return {
+    width: Math.max(minimumWidth, compactWidth, measured?.width ?? 0),
+    height: Math.max(minimumHeight, measured?.height ?? 0)
+  }
+}
+
 const generateTreeLayout = () => {
+  if (showDraft.value && treeMembers.value.some(member => member.positionX == null || member.positionY == null)) {
+    const placed = placeUnpositionedTreeMembers(treeMembers.value, newMemberPlacements, getNodePlacementSize)
+    for (const [id, position] of placed) {
+      originalPositions.set(id, position)
+    }
+  }
   const { nodes: mappedNodes, edges: mappedEdges } = buildFamilyTreeLayout(
     treeMembers.value, treeRelations.value, treeMarriages.value, getEffectiveNodeConfig, getRelationLabel
   )
-  if (showDraft.value) {
-    for (const node of mappedNodes) {
-      if (!originalPositions.has(node.id)) originalPositions.set(node.id, { ...node.position })
-    }
-  }
   nodes.value = mappedNodes
   edges.value = mappedEdges
 }
@@ -334,9 +350,10 @@ watch(isSlideoverOpen, open => {
   }
 }, { flush: 'sync' })
 
-const addDraftMember = (profile: MemberProfile) => {
+const addDraftMember = (profile: MemberProfile, placement?: TreePlacement) => {
   const id = crypto.randomUUID()
   draft.value.created.set(id, profile)
+  if (placement) newMemberPlacements.set(id, placement)
   return id
 }
 
@@ -361,9 +378,11 @@ const onNodeDragStop = ({ nodes: moved }: NodeDragEvent) => {
 }
 
 const onNodesChange = (changes: NodeChange[]) => {
-  if (!canChangeTree.value) return
   for (const change of changes) {
-    if (change.type === 'position' && !change.dragging && change.position) {
+    if (change.type === 'dimensions' && change.dimensions) {
+      nodeDimensions.set(change.id, change.dimensions)
+    }
+    if (canChangeTree.value && change.type === 'position' && !change.dragging && change.position) {
       recordTreePosition(draft.value, change.id, change.position, originalPositions.get(change.id))
     }
   }
@@ -434,18 +453,21 @@ const deleteMember = () => {
   removeTreeDraftMember(draft.value, id)
   clearDraftPhoto(id)
   originalPositions.delete(id)
+  newMemberPlacements.delete(id)
   generateTreeLayout()
   isSlideoverOpen.value = false
   resetForm()
 }
 
 const captureOriginalPositions = () => {
+  const movedNewNodes = [...draft.value.created.keys()]
+    .filter(id => draft.value.positions.has(id))
+    .map(id => ({ id, position: originalPositions.get(id) }))
   originalPositions.clear()
-  const { nodes: original } = buildFamilyTreeLayout(
-    treeData.value?.members ?? [], treeData.value?.relations ?? [], treeData.value?.marriages ?? [],
-    getEffectiveNodeConfig, getRelationLabel
-  )
-  for (const node of original) originalPositions.set(node.id, { ...node.position })
+  for (const node of nodes.value) originalPositions.set(node.id, { ...node.position })
+  for (const { id, position } of movedNewNodes) {
+    if (position) originalPositions.set(id, position)
+  }
 }
 
 const startEditing = () => {
@@ -457,6 +479,8 @@ const startEditing = () => {
 const clearDraft = () => {
   for (const id of draftPhotos.keys()) clearDraftPhoto(id)
   memberDetails.clear()
+  originalPositions.clear()
+  newMemberPlacements.clear()
   draft.value = emptyTreeDraft()
   pendingSave.value = undefined
   treeConflict.value = false
@@ -530,7 +554,7 @@ const uploadDraftPhoto = async (photo: DraftPhoto) => {
 }
 
 const buildSave = async (version: number): Promise<TreeEdit> => {
-  const { created, updated, removed, positions, relations, preferences } = draft.value
+  const { created, updated, removed, relations, preferences } = draft.value
   const uploaded = new Map<string, string>()
   for (const [id, photo] of draftPhotos) uploaded.set(id, await uploadDraftPhoto(photo))
   const withPhoto = <Profile extends Partial<MemberProfile>>(id: string, profile: Profile) => {
@@ -543,7 +567,7 @@ const buildSave = async (version: number): Promise<TreeEdit> => {
     created: Array.from(created, ([id, profile]) => ({ id, profile: withPhoto(id, profile) })),
     updated: Array.from(updated, ([id, profile]) => ({ id, profile: withPhoto(id, profile) })),
     removed: [...removed],
-    positions: Array.from(positions, ([id, point]) => ({ id, ...point })),
+    positions: treePositionsToSave(draft.value, originalPositions, treeData.value?.members ?? []),
     relations: [...relations.values()],
     preferences: Array.from(preferences, ([id, nodeViewMode]) => ({ id, nodeViewMode }))
   }
@@ -559,10 +583,21 @@ const saveTree = async () => {
     const { version } = await $fetch<{ version: number }>(`${familyApi}/tree`, { method: 'PATCH', body: sent, retry: 0 })
     const savedPhotos = new Map([...sent.created, ...sent.updated]
       .filter(({ profile }) => profile.photoUrl !== undefined).map(({ id, profile }) => [id, profile.photoUrl]))
+    const storedMembers = new Map(treeData.value.members.map(member => [member.id, member]))
+    const savedPositions = new Map(sent.positions.map(position => [position.id, position]))
     treeData.value = {
       ...treeData.value,
       version,
-      members: treeMembers.value.map(member => savedPhotos.has(member.id) ? { ...member, photoUrl: savedPhotos.get(member.id) } : member),
+      members: treeMembers.value.map((member) => {
+        const stored = storedMembers.get(member.id)
+        const saved = savedPositions.get(member.id)
+        return {
+          ...member,
+          photoUrl: savedPhotos.has(member.id) ? savedPhotos.get(member.id) : member.photoUrl,
+          positionX: saved?.x ?? stored?.positionX ?? null,
+          positionY: saved?.y ?? stored?.positionY ?? null
+        }
+      }),
       relations: treeRelations.value,
       marriages: treeMarriages.value,
       nodePreferences: [...nodePreferenceMap.value.values()]
@@ -1190,14 +1225,19 @@ const submitRelation = () => {
   }
 
   if (type === 'parents') {
-    const father = addDraftMember({ ...emptyProfile, fullName: relationForm.value.fatherName.trim(), gender: 'MALE' })
-    const mother = addDraftMember({ ...emptyProfile, fullName: relationForm.value.motherName.trim(), gender: 'FEMALE' })
+    const placement: TreePlacement = { direction: 'above', anchorIds: [id] }
+    const father = addDraftMember({ ...emptyProfile, fullName: relationForm.value.fatherName.trim(), gender: 'MALE' }, placement)
+    const mother = addDraftMember({ ...emptyProfile, fullName: relationForm.value.motherName.trim(), gender: 'FEMALE' }, placement)
     addParentLink(father, id, 'FATHER')
     addParentLink(mother, id, 'MOTHER')
     addPartnerLink(father, mother)
   } else {
     const gender = memberProfileSchema.shape.gender.parse(relationForm.value.gender)
-    const related = addDraftMember({ ...emptyProfile, fullName: relationForm.value.fullName.trim(), gender })
+    const partner = type === 'child' ? relationForm.value.selectedPartnerId : ''
+    const related = addDraftMember({ ...emptyProfile, fullName: relationForm.value.fullName.trim(), gender }, {
+      direction: type === 'child' ? 'below' : 'beside',
+      anchorIds: partner ? [id, partner] : [id]
+    })
     if (type === 'partner') {
       addPartnerLink(id, related)
     } else if (type === 'sibling') {
@@ -1206,7 +1246,6 @@ const submitRelation = () => {
       }
     } else {
       addParentLink(id, related, parentRoleFor(id))
-      const partner = relationForm.value.selectedPartnerId
       if (partner) addParentLink(partner, related, parentRoleFor(partner))
     }
   }
